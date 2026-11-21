@@ -23,10 +23,14 @@ import javafx.stage.FileChooser;
 import javafx.stage.Stage;
 import javafx.util.Duration;
 
+import monopoly.Buyable;
 import monopoly.board.Board;
 import monopoly.board.BoardFactory;
-import monopoly.board.BoardPropertyInfo;
+import monopoly.board.tile.TaxTile;
+import monopoly.property.Developable;
 import monopoly.property.Property;
+import monopoly.property.PropertyDevelopment;
+import monopoly.property.PropertyMarket;
 
 import javax.sound.sampled.AudioFormat;
 import javax.sound.sampled.AudioSystem;
@@ -109,61 +113,104 @@ public class WinterVillagePlayerHUD extends Application {
         public boolean isBuildable() { return buildingCost > 0; }
     }
 
+    /**
+     * 地產的 UI 顯示卡。
+     *
+     * <p>這只是 {@link monopoly.property.Property} 的顯示 adapter：名稱、價格、租金、
+     * 持有人、抵押與建築等級一律即時向規則層的地產查詢，因此 UI 不會出現第二份
+     * 可能不同步的地產狀態。真正改變狀態的動作請走 {@link PropertyService}，
+     * 它會再轉呼叫 {@link PropertyMarket} 與 {@link PropertyDevelopment}。
+     */
     public static class PropertyData {
         public static final int HOTEL_LEVEL = 5;
-        private final int tileIndex; private final String name; private final ColorGroup colorGroup;
-        private final int purchasePrice; private final int[] rentTiers;
-        private final ObjectProperty<Player> owner = new SimpleObjectProperty<>(null);
-        private final IntegerProperty buildingCount = new SimpleIntegerProperty(0);
-        private final BooleanProperty mortgaged = new SimpleBooleanProperty(false);
+        private final int tileIndex;
+        private final Property model;
+        private final ColorGroup colorGroup;
 
-        public PropertyData(int tileIndex, String name, ColorGroup colorGroup, int purchasePrice, int[] rentTiers) {
-            this.tileIndex = tileIndex; this.name = name; this.colorGroup = colorGroup;
-            this.purchasePrice = purchasePrice; this.rentTiers = rentTiers.clone();
+        /**
+         * 由規則層的地產建立顯示卡。
+         *
+         * @param tileIndex 格子索引（0～39）
+         * @param model 規則層的地產；所有讀取都會回到這個物件
+         * @throws IllegalArgumentException 組別名稱對不上 {@link ColorGroup} 時
+         */
+        public PropertyData(int tileIndex, Property model) {
+            this.tileIndex = tileIndex;
+            this.model = Objects.requireNonNull(model, "model");
+            // 規則層的組別名稱（Brown、Light Blue …）直接對應顏色列舉常數。
+            this.colorGroup = ColorGroup.valueOf(
+                    model.getGroup().getName().toUpperCase(Locale.ROOT).replace(' ', '_'));
         }
-        public int calculateRent(int diceSum) {
-            Player o = owner.get();
-            if (o == null || mortgaged.get()) return 0;
-            if (colorGroup == ColorGroup.RAILROAD) return 25 * (int) Math.pow(2, o.countOwnedInGroup(ColorGroup.RAILROAD) - 1);
-            if (colorGroup == ColorGroup.UTILITY) return diceSum * (o.countOwnedInGroup(ColorGroup.UTILITY) >= 2 ? 10 : 4);
-            int b = buildingCount.get();
-            return b == 0 ? (o.hasFullColorSet(colorGroup) ? rentTiers[0] * 2 : rentTiers[0]) : rentTiers[b];
-        }
-        public void addBuilding() throws InvalidPropertyOperationException {
-            if (!colorGroup.isBuildable()) throw new InvalidPropertyOperationException(name + " cannot be developed.");
-            if (mortgaged.get()) throw new InvalidPropertyOperationException("Cannot build on mortgaged property.");
-            if (buildingCount.get() >= HOTEL_LEVEL) throw new InvalidPropertyOperationException(name + " already has a Grand Hotel.");
-            buildingCount.set(buildingCount.get() + 1);
-        }
-        public void removeBuilding() throws InvalidPropertyOperationException {
-            if (buildingCount.get() <= 0) throw new InvalidPropertyOperationException("No buildings to sell.");
-            buildingCount.set(buildingCount.get() - 1);
-        }
+
+        /** 回傳規則層的地產物件，供交易服務與存檔使用。 */
+        public Property getModel() { return model; }
+
+        /** 依規則層的租金規則計算租金（含集滿整組加倍、鐵路數量、公用事業倍率）。 */
+        public int calculateRent(int diceSum) { return model.calculateRent(diceSum); }
+
+        /** 回傳格子索引。 */
         public int getTileIndex() { return tileIndex; }
-        public String getName() { return name; }
+
+        /** 回傳地產名稱。 */
+        public String getName() { return model.getName(); }
+
+        /** 回傳顯示用的顏色組別。 */
         public ColorGroup getColorGroup() { return colorGroup; }
-        public int getPurchasePrice() { return purchasePrice; }
-        public int getMortgageValue() { return purchasePrice / 2; }
-        public int getBuildingCost() { return colorGroup.getBuildingCost(); }
-        public int[] getRentTiers() { return rentTiers.clone(); }
-        public Player getOwner() { return owner.get(); }
-        public void setOwner(Player p) { owner.set(p); }
-        public int getBuildingCount() { return buildingCount.get(); }
-        public boolean hasHotel() { return buildingCount.get() == HOTEL_LEVEL; }
-        public int getHouseCount() { return buildingCount.get() < HOTEL_LEVEL ? buildingCount.get() : 0; }
-        public boolean isMortgaged() { return mortgaged.get(); }
-        public void setMortgaged(boolean m) { mortgaged.set(m); }
-        @Override public String toString() { return name + " ($" + purchasePrice + ")"; }
+
+        /** 回傳購買價格。 */
+        public int getPurchasePrice() { return model.getPurchasePrice(); }
+
+        /** 回傳抵押可取得的金額。 */
+        public int getMortgageValue() { return model.getMortgageValue(); }
+
+        /** 回傳每棟房屋／酒店的建造費用。 */
+        public int getBuildingCost() { return model.getGroup().getBuildingCost(); }
+
+        /** 回傳租金表副本（地契顯示用）。 */
+        public int[] getRentTiers() { return model.getRentTiers(); }
+
+        /** 回傳持有人；持有人不是 HUD 玩家時回傳 null。 */
+        public Player getOwner() {
+            return model.getOwner() instanceof Player hudPlayer ? hudPlayer : null;
+        }
+
+        /** 回傳建築等級（0～5）；不可建造的地產永遠是 0。 */
+        public int getBuildingCount() {
+            return model instanceof Developable developable ? developable.getBuildingLevel().getLevel() : 0;
+        }
+
+        /** 回傳是否已蓋到酒店。 */
+        public boolean hasHotel() { return getBuildingCount() == HOTEL_LEVEL; }
+
+        /** 回傳房屋數；酒店不算房屋。 */
+        public int getHouseCount() { return getBuildingCount() < HOTEL_LEVEL ? getBuildingCount() : 0; }
+
+        /** 回傳是否處於抵押狀態。 */
+        public boolean isMortgaged() { return model.isMortgaged(); }
+
+        @Override public String toString() { return getName() + " ($" + getPurchasePrice() + ")"; }
     }
 
-    public static class Player {
+    /**
+     * 玩家：UI 的玩家身分，同時實作規則層的 {@link monopoly.Player}。
+     *
+     * <p>之所以直接實作規則層介面，是為了讓 {@code PropertyMarket}、{@code PropertyDevelopment}
+     * 這些規則服務可以直接操作同一個玩家物件：現金、位置、持有的地產都只有這一份，
+     * 不會出現「UI 的錢」與「規則層的錢」兩個版本。
+     *
+     * <p>持有的地產以規則層的 {@link Buyable} 儲存（持有人、抵押、建築等級都在地產身上），
+     * 顯示用的 {@link PropertyData} 由外層 HUD 的 {@code deedCardsOf(...)} 依同一份棋盤換算，
+     * 因此 UI 只是讀者，不會另外保存一份所有權狀態。
+     */
+    public static class Player implements monopoly.Player {
         public static final int BOARD_SIZE = 40; public static final int JAIL_POSITION = 10; public static final int GO_SALARY = 200;
         private final String id, name, tokenEmoji, hexColor;
         private final IntegerProperty balance = new SimpleIntegerProperty();
         private final IntegerProperty position = new SimpleIntegerProperty(0);
         private final BooleanProperty inJail = new SimpleBooleanProperty(false);
         private final BooleanProperty bankrupt = new SimpleBooleanProperty(false);
-        private final ObservableList<PropertyData> ownedProperties = FXCollections.observableArrayList();
+        /** 持有的地產（規則層物件），供規則服務與 UI 共用同一份清單。 */
+        private final ObservableList<Buyable> ownedProperties = FXCollections.observableArrayList();
 
         private int jailTurns = 0;
         private int getOutOfJailCards = 0;
@@ -172,120 +219,361 @@ public class WinterVillagePlayerHUD extends Application {
             this.id = id; this.name = name; this.tokenEmoji = tokenEmoji; this.hexColor = hexColor;
             this.balance.set(startingCash);
         }
-        public void addMoney(int amount) { balance.set(balance.get() + amount); }
-        public void deductMoney(int amount) throws InsufficientFundsException {
-            if (balance.get() < amount) throw new InsufficientFundsException(name + " needs $" + amount + " but only has $" + balance.get());
+
+        /** 規則層的入帳入口：等同 UI 的 {@link #addMoney(int)}。 */
+        @Override public void gainMoney(int amount) { addMoney(amount); }
+
+        /**
+         * 規則層的扣款入口。
+         *
+         * <p>現金不足時丟出規則層的例外（帶有「需要多少／還剩多少」），
+         * 讓交易服務能在不改變狀態的前提下中止。
+         */
+        @Override public void decMoney(int amount) throws monopoly.InsufficientFundsException, monopoly.BankruptcyException {
+            if (amount < 0) throw new IllegalArgumentException("扣款金額不可為負數。");
+            if (balance.get() < amount) throw new monopoly.InsufficientFundsException(amount, balance.get());
             balance.set(balance.get() - amount);
         }
+
+        /** UI 的入帳：直接調整餘額，供獎金、卡片效果使用。 */
+        public void addMoney(int amount) { balance.set(balance.get() + amount); }
+
+        /** UI 的扣款：把規則層例外轉成 HUD 自己的例外，讓既有 UI 呼叫端不必改寫 catch。 */
+        public void deductMoney(int amount) throws InsufficientFundsException {
+            try {
+                decMoney(amount);
+            } catch (monopoly.InsufficientFundsException e) {
+                throw new InsufficientFundsException(name + " needs $" + e.getRequired() + " but only has $" + e.getAvailable() + ".");
+            } catch (monopoly.BankruptcyException e) {
+                throw new InsufficientFundsException(e.getMessage());
+            }
+        }
+
+        /** 規則層的移動入口：與 UI 的 {@link #moveSteps(int)} 同一份邏輯（含經過 GO 的薪水）。 */
+        @Override public void moveBy(int steps) { moveSteps(steps); }
+
+        /** 依步數移動；經過或停在 GO 時發薪水，負數代表後退且不發薪水。 */
         public void moveSteps(int steps) {
             int next = position.get() + steps;
             if (next >= BOARD_SIZE) addMoney(GO_SALARY);
             position.set(((next % BOARD_SIZE) + BOARD_SIZE) % BOARD_SIZE);
         }
-        public void sendToJail() { inJail.set(true); jailTurns = 0; position.set(JAIL_POSITION); }
-        public void releaseFromJail() { inJail.set(false); jailTurns = 0; }
+
+        /** 送進監獄：標記狀態並把位置移到監獄格。 */
+        @Override public void sendToJail() { inJail.set(true); jailTurns = 0; position.set(JAIL_POSITION); }
+
+        /** 出獄：清除監獄狀態與累計回合。 */
+        @Override public void releaseFromJail() { inJail.set(false); jailTurns = 0; }
+
+        /** 回傳已在監獄停留的回合數。 */
         public int getJailTurns() { return jailTurns; }
+
+        /** 監獄回合數加一（每次沒擲出對子時呼叫）。 */
         public void incrementJailTurns() { this.jailTurns++; }
+
+        /** 回傳持有的「出獄自由卡」張數。 */
         public int getGetOutOfJailCards() { return getOutOfJailCards; }
+
+        /** 取得一張「出獄自由卡」。 */
         public void addGetOutOfJailCard() { getOutOfJailCards++; }
+
+        /** 使用一張「出獄自由卡」。 */
         public void useGetOutOfJailCard() { if (getOutOfJailCards > 0) getOutOfJailCards--; }
 
-        public void addProperty(PropertyData p) { if (!ownedProperties.contains(p)) { ownedProperties.add(p); p.setOwner(this); } }
-        public void removeProperty(PropertyData p) { if (ownedProperties.remove(p)) p.setOwner(null); }
-        public int countOwnedInGroup(ColorGroup g) {
-            int count = 0; for (PropertyData p : ownedProperties) if (p.getColorGroup() == g) count++; return count;
+        /**
+         * 規則層的取得地產入口。
+         *
+         * <p>只維護玩家的資產清單；持有人、抵押與建築等級都寫在地產自己身上，
+         * 由 {@code PropertyMarket} 負責同步，這裡不再重複保存一份所有權。
+         */
+        @Override public void addProperty(Buyable property) {
+            if (property != null && !ownedProperties.contains(property)) ownedProperties.add(property);
         }
+
+        /** 規則層的移除地產入口：只從資產清單移除，持有人由交易服務負責清除。 */
+        @Override public void removeProperty(Buyable property) { ownedProperties.remove(property); }
+
+        /** 回傳持有的地產（唯讀語意，但保留可觀察清單讓 UI 監聽）。 */
+        @Override public ObservableList<Buyable> getOwnedProperties() { return ownedProperties; }
+
+        /**
+         * 統計玩家在指定顏色組別持有的地產數。
+         *
+         * <p>組別名稱由規則層的 {@link PropertyGroup} 決定（{@code Brown}、{@code Light Blue} …），
+         * 這裡只是把它對應到 UI 的 {@link ColorGroup}，不再另外保存一份擁有關係。
+         */
+        public int countOwnedInGroup(ColorGroup g) {
+            int count = 0;
+            for (Buyable owned : ownedProperties) {
+                if (owned instanceof Property property && colorGroupOf(property) == g) count++;
+            }
+            return count;
+        }
+
+        /** 判斷玩家是否集滿指定顏色組別。 */
         public boolean hasFullColorSet(ColorGroup g) { return countOwnedInGroup(g) == g.getSetSize(); }
+
+        /** 把規則層的組別名稱轉成 UI 的顏色組別。 */
+        private static ColorGroup colorGroupOf(Property property) {
+            return ColorGroup.valueOf(property.getGroup().getName().toUpperCase(Locale.ROOT).replace(' ', '_'));
+        }
+
+        /** 估算總資產：現金＋未抵押地產的抵押價＋建築殘值（半價）。 */
         public int calculateNetWorth() {
             int total = balance.get();
-            for (PropertyData p : ownedProperties) {
-                total += p.getBuildingCount() * (p.getBuildingCost() / 2);
-                if (!p.isMortgaged()) total += p.getMortgageValue();
+            for (Buyable owned : ownedProperties) {
+                if (!(owned instanceof Property property)) continue;
+                int level = property instanceof Developable developable ? developable.getBuildingLevel().getLevel() : 0;
+                total += level * (property.getGroup().getBuildingCost() / 2);
+                if (!property.isMortgaged()) total += property.getMortgageValue();
             }
             return total;
         }
+
+        /** 回傳玩家代號（存檔用）。 */
         public String getId() { return id; }
-        public String getName() { return name; }
+
+        @Override public String getName() { return name; }
+
+        /** 回傳棋子圖示。 */
         public String getTokenEmoji() { return tokenEmoji; }
+
+        /** 回傳棋子色碼。 */
         public String getHexColor() { return hexColor; }
+
+        /** 回傳 JavaFX 版本的棋子顏色。 */
         public Color getFxColor() { return Color.web(hexColor); }
-        public int getBalance() { return balance.get(); }
+
+        @Override public int getBalance() { return balance.get(); }
+
+        /** 直接設定餘額（讀檔、破產清算使用）。 */
         public void setBalance(int amount) { balance.set(amount); }
+
+        /** 回傳可觀察的餘額屬性，供 UI 綁定。 */
         public IntegerProperty balanceProperty() { return balance; }
-        public int getPosition() { return position.get(); }
+
+        @Override public int getPosition() { return position.get(); }
+
+        /** 回傳可觀察的位置屬性，供 UI 綁定。 */
         public IntegerProperty positionProperty() { return position; }
-        public void setPosition(int pos) { position.set(pos); }
-        public boolean isInJail() { return inJail.get(); }
-        public boolean isBankrupt() { return bankrupt.get(); }
+
+        @Override public void setPosition(int pos) { position.set(pos); }
+
+        @Override public boolean isInJail() { return inJail.get(); }
+
+        @Override public boolean isBankrupt() { return bankrupt.get(); }
+
+        /** 設定破產狀態。 */
         public void setBankrupt(boolean b) { bankrupt.set(b); }
+
+        /** 還原監獄狀態（讀檔使用）。 */
         public void restoreJailState(boolean inJail, int jailTurns) {
             this.inJail.set(inJail);
             this.jailTurns = jailTurns;
         }
-        public ObservableList<PropertyData> getOwnedProperties() { return ownedProperties; }
+
         @Override public String toString() { return tokenEmoji + " " + name + " ($" + balance.get() + ")"; }
     }
 
+    /**
+     * 地產動作的 UI 入口：只做「例外翻譯」與「呼叫規則層」。
+     *
+     * <p>所有規則（現金是否足夠、是否集滿整組、平均建造、抵押限制、破產）都在
+     * {@link PropertyMarket} 與 {@link PropertyDevelopment} 裡，這裡不再重複判斷；
+     * 否則 UI 與規則層會各自有一套規則，遲早出現兩邊說法不同的情況。
+     *
+     * <p>例外會轉成 HUD 自己的 {@link InsufficientFundsException} 與
+     * {@link InvalidPropertyOperationException}，讓既有的 UI 呼叫端不必改寫。
+     */
     public static class PropertyService {
-        public void buyProperty(Player buyer, PropertyData prop) throws InsufficientFundsException, InvalidPropertyOperationException {
-            if (prop.getOwner() != null) throw new InvalidPropertyOperationException(prop.getName() + " is already owned.");
-            buyer.deductMoney(prop.getPurchasePrice());
-            buyer.addProperty(prop);
+        private final PropertyMarket market;
+        private final PropertyDevelopment development;
+
+        /** 使用指定的規則服務（整場遊戲共用一份）。 */
+        public PropertyService(PropertyMarket market, PropertyDevelopment development) {
+            this.market = Objects.requireNonNull(market, "market");
+            this.development = Objects.requireNonNull(development, "development");
         }
+
+        /** 購買地產：價格、所有權與付款都由規則層處理。 */
+        public void buyProperty(Player buyer, PropertyData prop) throws InsufficientFundsException, InvalidPropertyOperationException {
+            try {
+                market.buy(buyer, prop.getModel());
+            } catch (monopoly.InsufficientFundsException e) {
+                throw new InsufficientFundsException(buyer.getName() + " needs $" + e.getRequired() + " but only has $" + e.getAvailable() + ".");
+            } catch (monopoly.BankruptcyException | monopoly.InvalidActionException e) {
+                throw new InvalidPropertyOperationException(e.getMessage());
+            }
+        }
+
+        /** 拍賣成交：以得標價把無人持有的地產賣給得標者。 */
+        public void awardProperty(Player buyer, PropertyData prop, int price) throws InsufficientFundsException, InvalidPropertyOperationException {
+            try {
+                market.award(buyer, prop.getModel(), price);
+            } catch (monopoly.InsufficientFundsException e) {
+                throw new InsufficientFundsException(buyer.getName() + " needs $" + e.getRequired() + " but only has $" + e.getAvailable() + ".");
+            } catch (monopoly.BankruptcyException | monopoly.InvalidActionException e) {
+                throw new InvalidPropertyOperationException(e.getMessage());
+            }
+        }
+
+        /** 增建一級房屋／酒店：集滿整組、無抵押、平均建造與付款都由規則層檢查。 */
         public void buildHouseOrHotel(Player owner, PropertyData target) throws InsufficientFundsException, InvalidPropertyOperationException {
-            if (target.getOwner() != owner) throw new InvalidPropertyOperationException("Not owner.");
-            ColorGroup g = target.getColorGroup();
-            if (!g.isBuildable()) throw new InvalidPropertyOperationException("Cannot build here.");
-            if (!owner.hasFullColorSet(g)) throw new InvalidPropertyOperationException("Collect all " + g.getSetSize() + " " + g.getThemeName() + " deeds first!");
-            int min = Integer.MAX_VALUE;
-            for (PropertyData p : owner.getOwnedProperties()) {
-                if (p.getColorGroup() == g) {
-                    if (p.isMortgaged()) throw new InvalidPropertyOperationException("Unmortgage all deeds in set first.");
-                    if (p.getBuildingCount() < min) min = p.getBuildingCount();
+            try {
+                development.build(owner, target.getModel());
+            } catch (monopoly.InsufficientFundsException e) {
+                throw new InsufficientFundsException(owner.getName() + " needs $" + e.getRequired() + " but only has $" + e.getAvailable() + ".");
+            } catch (monopoly.BankruptcyException | monopoly.InvalidActionException e) {
+                throw new InvalidPropertyOperationException(e.getMessage());
+            }
+        }
+
+        /** 拆除一級建築並退回半數建造費。 */
+        public void sellHouseOrHotel(Player owner, PropertyData target) throws InvalidPropertyOperationException {
+            try {
+                development.sellBuilding(owner, target.getModel());
+            } catch (monopoly.InvalidActionException e) {
+                throw new InvalidPropertyOperationException(e.getMessage());
+            }
+        }
+
+        /** 抵押地產換取現金。 */
+        public void mortgageProperty(Player owner, PropertyData prop) throws InvalidPropertyOperationException {
+            try {
+                market.mortgage(owner, prop.getModel());
+            } catch (monopoly.InvalidActionException e) {
+                throw new InvalidPropertyOperationException(e.getMessage());
+            }
+        }
+
+        /** 支付抵押金加一成利息贖回地產。 */
+        public void unmortgageProperty(Player owner, PropertyData prop) throws InsufficientFundsException, InvalidPropertyOperationException {
+            try {
+                market.unmortgage(owner, prop.getModel());
+            } catch (monopoly.InsufficientFundsException e) {
+                throw new InsufficientFundsException(owner.getName() + " needs $" + e.getRequired() + " but only has $" + e.getAvailable() + ".");
+            } catch (monopoly.BankruptcyException | monopoly.InvalidActionException e) {
+                throw new InvalidPropertyOperationException(e.getMessage());
+            }
+        }
+
+        /**
+         * 執行交易：先驗證雙方現金與地產，再執行現金和所有權轉移。
+         *
+         * <p>交易地產只允許各自的持有人轉出，且同一地產不能重複列入；
+         * 這些檢查讓正式轉移階段不會因一般交易條件失敗而留下部分狀態。
+         */
+        public void executeTrade(Player p1, List<PropertyData> p1GiveProps, int p1Cash, Player p2, List<PropertyData> p2GiveProps, int p2Cash) throws InsufficientFundsException, InvalidPropertyOperationException {
+            Objects.requireNonNull(p1, "p1");
+            Objects.requireNonNull(p2, "p2");
+            Objects.requireNonNull(p1GiveProps, "p1GiveProps");
+            Objects.requireNonNull(p2GiveProps, "p2GiveProps");
+            if (p1 == p2) throw new InvalidPropertyOperationException("玩家不可與自己交易。");
+            if (p1Cash < 0 || p2Cash < 0) throw new InvalidPropertyOperationException("交易現金不可為負數。");
+            if (p1.getBalance() < p1Cash) throw new InsufficientFundsException(p1.getName() + " lacks $" + p1Cash);
+            if (p2.getBalance() < p2Cash) throw new InsufficientFundsException(p2.getName() + " lacks $" + p2Cash);
+
+            Set<Property> transferred = Collections.newSetFromMap(new IdentityHashMap<>());
+            validateTradeProperties(p1, p2, p1GiveProps, transferred);
+            validateTradeProperties(p2, p1, p2GiveProps, transferred);
+
+            TradeProgress progress = new TradeProgress();
+            try {
+                if (p1Cash > 0) {
+                    p1.decMoney(p1Cash);
+                    progress.p1Paid = true;
+                    p2.gainMoney(p1Cash);
+                    progress.p2Received = true;
+                }
+                if (p2Cash > 0) {
+                    p2.decMoney(p2Cash);
+                    progress.p2Paid = true;
+                    p1.gainMoney(p2Cash);
+                    progress.p1Received = true;
+                }
+                for (PropertyData property : p1GiveProps) {
+                    market.transfer(p1, p2, property.getModel());
+                    progress.p1Transferred.add(property.getModel());
+                }
+                for (PropertyData property : p2GiveProps) {
+                    market.transfer(p2, p1, property.getModel());
+                    progress.p2Transferred.add(property.getModel());
+                }
+            } catch (RuntimeException | monopoly.InsufficientFundsException | monopoly.BankruptcyException | monopoly.InvalidActionException failure) {
+                rollbackTrade(p1, p2, p1Cash, p2Cash, progress, failure);
+                if (failure instanceof monopoly.InsufficientFundsException insufficient) {
+                    throw new InsufficientFundsException(insufficient.getMessage());
+                }
+                if (failure instanceof monopoly.BankruptcyException || failure instanceof monopoly.InvalidActionException) {
+                    throw new InvalidPropertyOperationException(failure.getMessage());
+                }
+                throw (RuntimeException) failure;
+            }
+        }
+
+        private static final class TradeProgress {
+            private boolean p1Paid;
+            private boolean p2Received;
+            private boolean p2Paid;
+            private boolean p1Received;
+            private final List<Property> p1Transferred = new ArrayList<>();
+            private final List<Property> p2Transferred = new ArrayList<>();
+        }
+
+        /** 只復原已完成的地產轉移與現金步驟；回復失敗會附加至原始錯誤。 */
+        private void rollbackTrade(Player p1, Player p2, int p1Cash, int p2Cash,
+                                   TradeProgress progress, Exception failure) {
+            for (int i = progress.p2Transferred.size() - 1; i >= 0; i--) {
+                Property property = progress.p2Transferred.get(i);
+                rollbackStep(failure, () -> market.transfer(p1, p2, property));
+            }
+            for (int i = progress.p1Transferred.size() - 1; i >= 0; i--) {
+                Property property = progress.p1Transferred.get(i);
+                rollbackStep(failure, () -> market.transfer(p2, p1, property));
+            }
+            if (progress.p1Received) rollbackStep(failure, () -> p1.decMoney(p2Cash));
+            if (progress.p2Paid) rollbackStep(failure, () -> p2.gainMoney(p2Cash));
+            if (progress.p2Received) rollbackStep(failure, () -> p2.decMoney(p1Cash));
+            if (progress.p1Paid) rollbackStep(failure, () -> p1.gainMoney(p1Cash));
+        }
+
+        @FunctionalInterface
+        private interface TradeRollbackStep {
+            void run() throws monopoly.InsufficientFundsException, monopoly.BankruptcyException,
+                    monopoly.InvalidActionException;
+        }
+
+        private static void rollbackStep(Exception failure, TradeRollbackStep rollback) {
+            try {
+                rollback.run();
+            } catch (Exception rollbackFailure) {
+                failure.addSuppressed(rollbackFailure);
+            }
+        }
+
+        /** 驗證交易清單中的地產持有人及重複項目，避免轉移階段才發現交易條件無效。 */
+        private void validateTradeProperties(Player from, Player to, List<PropertyData> properties, Set<Property> transferred) throws InvalidPropertyOperationException {
+            for (PropertyData propertyData : properties) {
+                if (propertyData == null) throw new InvalidPropertyOperationException("交易地產不可為空。");
+                Property property = propertyData.getModel();
+                if (!property.isOwnedBy(from)) {
+                    throw new InvalidPropertyOperationException(from.getName() + " 並非「" + property.getName() + "」的持有人。");
+                }
+                if (!transferred.add(property)) {
+                    throw new InvalidPropertyOperationException("「" + property.getName() + "」不可重複列入交易。");
                 }
             }
-            if (target.getBuildingCount() > min) throw new InvalidPropertyOperationException("Build evenly across set!");
-            owner.deductMoney(target.getBuildingCost());
-            target.addBuilding();
         }
-        public void sellHouseOrHotel(Player owner, PropertyData target) throws InvalidPropertyOperationException {
-            if (target.getOwner() != owner) throw new InvalidPropertyOperationException("Not owner.");
-            ColorGroup g = target.getColorGroup();
-            int max = 0;
-            for (PropertyData p : owner.getOwnedProperties()) {
-                if (p.getColorGroup() == g && p.getBuildingCount() > max) max = p.getBuildingCount();
-            }
-            if (target.getBuildingCount() < max) throw new InvalidPropertyOperationException("Sell evenly across set!");
-            target.removeBuilding();
-            owner.addMoney(target.getBuildingCost() / 2);
-        }
-        public void mortgageProperty(Player owner, PropertyData prop) throws InvalidPropertyOperationException {
-            if (prop.isMortgaged()) throw new InvalidPropertyOperationException("Already mortgaged.");
-            if (prop.getBuildingCount() > 0) throw new InvalidPropertyOperationException("Sell buildings first.");
-            prop.setMortgaged(true);
-            owner.addMoney(prop.getMortgageValue());
-        }
-        public void unmortgageProperty(Player owner, PropertyData prop) throws InsufficientFundsException, InvalidPropertyOperationException {
-            if (!prop.isMortgaged()) throw new InvalidPropertyOperationException("Not mortgaged.");
-            int cost = (int) Math.ceil(prop.getMortgageValue() * 1.1);
-            owner.deductMoney(cost);
-            prop.setMortgaged(false);
-        }
-        public void executeTrade(Player p1, List<PropertyData> p1GiveProps, int p1Cash, Player p2, List<PropertyData> p2GiveProps, int p2Cash) throws InsufficientFundsException, InvalidPropertyOperationException {
-            if (p1Cash > 0 && p1.getBalance() < p1Cash) throw new InsufficientFundsException(p1.getName() + " lacks $" + p1Cash);
-            if (p2Cash > 0 && p2.getBalance() < p2Cash) throw new InsufficientFundsException(p2.getName() + " lacks $" + p2Cash);
-            if (p1Cash > 0) { p1.deductMoney(p1Cash); p2.addMoney(p1Cash); }
-            if (p2Cash > 0) { p2.deductMoney(p2Cash); p1.addMoney(p2Cash); }
-            for (PropertyData p : p1GiveProps) { p1.removeProperty(p); p2.addProperty(p); }
-            for (PropertyData p : p2GiveProps) { p2.removeProperty(p); p1.addProperty(p); }
-        }
+
+        /** 收取租金：金額與「是否免收」都由規則層決定。 */
         public int payRent(Player tenant, PropertyData prop, int diceSum) throws InsufficientFundsException {
-            Player owner = prop.getOwner();
-            if (owner == null || owner.equals(tenant) || prop.isMortgaged()) return 0;
-            int rent = prop.calculateRent(diceSum);
-            tenant.deductMoney(rent);
-            owner.addMoney(rent);
-            return rent;
+            try {
+                return market.payRent(tenant, prop.getModel(), diceSum);
+            } catch (monopoly.InsufficientFundsException e) {
+                throw new InsufficientFundsException(tenant.getName() + " needs $" + e.getRequired() + " but only has $" + e.getAvailable() + ".");
+            } catch (monopoly.BankruptcyException e) {
+                throw new InsufficientFundsException(e.getMessage());
+            }
         }
     }
 
@@ -294,8 +582,15 @@ public class WinterVillagePlayerHUD extends Application {
     private final BorderPane gameHudPane = new BorderPane();
     private final StackPane modalOverlayLayer = new StackPane();
 
-    private final PropertyService propertyService = new PropertyService();
+    /** 整場遊戲共用同一個規則市場；所有買賣、抵押、收租都經過它。 */
+    private final PropertyMarket propertyMarket = new PropertyMarket();
+    /** 整場遊戲共用同一個建造服務；房屋與酒店的規則只在這裡一份。 */
+    private final PropertyDevelopment propertyDevelopment = new PropertyDevelopment();
+    private final PropertyService propertyService = new PropertyService(propertyMarket, propertyDevelopment);
     private final ObservableList<Player> players = FXCollections.observableArrayList();
+    /** 規則層的棋盤；地產狀態（持有人、抵押、建築）都保存在它身上。 */
+    private Board modelBoard;
+    /** 棋盤地產的顯示卡，順序與索引一致；卡片本身只是 {@link Property} 的 adapter。 */
     private final ObservableList<PropertyData> boardProperties = FXCollections.observableArrayList();
     private final IntegerProperty currentPlayerIndex = new SimpleIntegerProperty(0);
 
@@ -623,7 +918,7 @@ public class WinterVillagePlayerHUD extends Application {
             empty.setFont(Font.font(10)); empty.setTextFill(Color.web("#94A3B8")); empty.setPadding(new Insets(8));
             deedListContainer.getChildren().add(empty);
         } else {
-            for (PropertyData p : player.getOwnedProperties()) deedListContainer.getChildren().add(createClickableDeedChip(p));
+            for (PropertyData p : deedCardsOf(player)) deedListContainer.getChildren().add(createClickableDeedChip(p));
         }
 
         ScrollPane deedScroll = new ScrollPane(deedListContainer);
@@ -768,11 +1063,14 @@ public class WinterVillagePlayerHUD extends Application {
         soldBtn.setOnAction(e -> {
             if (highBidder[0] != null) {
                 try {
-                    highBidder[0].deductMoney(highBid[0]); highBidder[0].addProperty(prop); SoundFX.playFanfare();
+                    // 成交也走規則層：扣款、所有權與破產判定都由 PropertyMarket 負責。
+                    propertyService.awardProperty(highBidder[0], prop, highBid[0]);
+                    SoundFX.playFanfare();
                     if (bridge != null) bridge.onPropertyPurchased(highBidder[0], prop);
                     refreshPlayerPortfolios(); updateTopTurnBanner(); closeModalOverlay();
                     showCinematicAlert("🔨 AUCTION WON!", highBidder[0].getName() + " won " + prop.getName() + " at auction for $" + highBid[0] + "!", "#D97706");
                 } catch (InsufficientFundsException ignored) {}
+                catch (InvalidPropertyOperationException ex) { statusLbl.setText("⚠ " + ex.getMessage()); }
             } else { closeModalOverlay(); }
         });
         box.getChildren().addAll(title, propTitle, statusLbl, biddersList, soldBtn); showModalCard(box);
@@ -784,7 +1082,7 @@ public class WinterVillagePlayerHUD extends Application {
         VBox box = new VBox(14); box.setMaxWidth(640); box.setPadding(new Insets(24)); box.setStyle("-fx-background-color: white; -fx-background-radius: 24;");
         Label header = new Label("🏗 " + p.getName().toUpperCase() + "'s REAL ESTATE PORTFOLIO"); header.setFont(Font.font("System", FontWeight.EXTRA_BOLD, 18));
         Label feedbackLbl = new Label("Select a property below to build Winter Cabins, Hotels, or Mortgage."); feedbackLbl.setTextFill(Color.web("#475569"));
-        ListView<PropertyData> listView = new ListView<>(p.getOwnedProperties()); listView.setPrefHeight(240); listView.getSelectionModel().selectFirst();
+        ListView<PropertyData> listView = new ListView<>(deedCardsOf(p)); listView.setPrefHeight(240); listView.getSelectionModel().selectFirst();
         listView.setCellFactory(lv -> new ListCell<>() {
             @Override protected void updateItem(PropertyData item, boolean empty) {
                 super.updateItem(item, empty);
@@ -825,7 +1123,7 @@ public class WinterVillagePlayerHUD extends Application {
         HBox splitPane = new HBox(16); splitPane.setAlignment(Pos.CENTER);
         VBox leftCol = new VBox(10); leftCol.setPrefWidth(340); leftCol.setPadding(new Insets(14)); leftCol.setStyle("-fx-background-color: #F8FAFC; -fx-background-radius: 16; -fx-border-color: #CBD5E1; -fx-border-radius: 16;");
         Label p1Header = new Label(p1.getTokenEmoji() + " " + p1.getName() + " Gives (Max $" + p1.getBalance() + ")"); p1Header.setFont(Font.font("System", FontWeight.BOLD, 13));
-        ListView<PropertyData> p1List = new ListView<>(p1.getOwnedProperties()); p1List.getSelectionModel().setSelectionMode(SelectionMode.MULTIPLE); p1List.setPrefHeight(180);
+        ListView<PropertyData> p1List = new ListView<>(deedCardsOf(p1)); p1List.getSelectionModel().setSelectionMode(SelectionMode.MULTIPLE); p1List.setPrefHeight(180);
         Slider p1CashSlider = new Slider(0, Math.max(0, p1.getBalance()), 0);
         Label p1CashLbl = new Label("Cash Offered: $0");
         p1CashSlider.valueProperty().addListener((o, oldV, newV) -> p1CashLbl.setText("Cash Offered: $" + (newV.intValue() / 25 * 25)));
@@ -840,7 +1138,7 @@ public class WinterVillagePlayerHUD extends Application {
 
         Runnable refreshPartnerSide = () -> {
             Player p2 = partnerCombo.getValue();
-            if (p2 != null) { p2List.setItems(p2.getOwnedProperties()); p2CashSlider.setMax(Math.max(0, p2.getBalance())); p2CashSlider.setValue(0); }
+            if (p2 != null) { p2List.setItems(deedCardsOf(p2)); p2CashSlider.setMax(Math.max(0, p2.getBalance())); p2CashSlider.setValue(0); }
         };
         partnerCombo.setOnAction(e -> refreshPartnerSide.run());
         refreshPartnerSide.run();
@@ -1011,8 +1309,10 @@ public class WinterVillagePlayerHUD extends Application {
             }
 
             if (pos == 4 || pos == 38) {
-                String taxName = (pos == 4) ? "Income Tax" : "Luxury Tax";
-                processTaxTile(p, 200, taxName);
+                // 稅額一律向規則層的 TaxTile 查，避免 UI 硬寫的金額與棋盤資料不一致。
+                String taxName = modelBoard.getTile(pos).getName();
+                int taxAmount = modelBoard.getTile(pos) instanceof TaxTile tax ? tax.getAmount() : 0;
+                processTaxTile(p, taxAmount, taxName);
                 return;
             }
 
@@ -1290,19 +1590,41 @@ public class WinterVillagePlayerHUD extends Application {
 
     private void styleComboBox(ComboBox<?> box) { box.setStyle("-fx-background-color: white; -fx-border-color: #94A3B8; -fx-border-radius: 8; -fx-background-radius: 8; -fx-padding: 3 8;"); }
 
+    /**
+     * 建立規則層棋盤，並為每一格地產準備一張顯示卡。
+     *
+     * <p>棋盤本身直接使用 {@link BoardFactory#createWinterVillageBoard()}，持有人、抵押與建築
+     * 等級都保存在這一份 {@link Board} 上；{@link PropertyData} 只是同一批地產的顯示卡，
+     * 因此主程式不再手抄第二份名稱、價格與租金表。
+     */
     private void setupWinterBoardData() {
         boardProperties.clear();
-        // 地產資料一律由 monopoly.board 的棋盤模型產生，這裡只負責轉成 UI 的 PropertyData，
-        // 避免主程式再手抄一份名稱、價格與租金表而與模型不同步。
-        Board modelBoard = BoardFactory.createWinterVillageBoard();
+        modelBoard = BoardFactory.createWinterVillageBoard();
         for (int index = 0; index < Board.TILE_COUNT; index++) {
             Property modelProperty = modelBoard.getPropertyAt(index);
             if (modelProperty == null) continue; // 事件格（GO、機會、稅…）不是地產
-            BoardPropertyInfo info = new BoardPropertyInfo(index, modelProperty);
-            boardProperties.add(new PropertyData(
-                    info.tileIndex(), info.name(), ColorGroup.valueOf(info.groupKey()),
-                    info.purchasePrice(), info.rentTiers()));
+            boardProperties.add(new PropertyData(index, modelProperty));
         }
+    }
+
+    /**
+     * 把某位玩家持有的規則層地產換成對應的顯示卡。
+     *
+     * <p>每一格地產在 {@link #boardProperties} 只有一張卡，因此這裡回傳的是同一批物件，
+     * {@link ListView} 的選取狀態與點擊事件都不會因為重新整理而失效。
+     *
+     * @param player 要查詢的玩家
+     * @return 依棋盤索引排序的顯示卡清單
+     */
+    private ObservableList<PropertyData> deedCardsOf(Player player) {
+        ObservableList<PropertyData> cards = FXCollections.observableArrayList();
+        for (Buyable owned : player.getOwnedProperties()) {
+            if (!(owned instanceof Property property)) continue;
+            PropertyData card = findPropertyAt(modelBoard.indexOf(property));
+            if (card != null) cards.add(card);
+        }
+        cards.sort((a, b) -> Integer.compare(a.getTileIndex(), b.getTileIndex()));
+        return cards;
     }
 
     public static void main(String[] args) { launch(args); }

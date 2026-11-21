@@ -1,6 +1,9 @@
 package oopgroup;
 
 import javafx.collections.ObservableList;
+import monopoly.Buyable;
+import monopoly.property.Property;
+import monopoly.property.PropertyMarket;
 
 import java.io.*;
 import java.nio.file.Files;
@@ -10,10 +13,17 @@ import java.util.*;
 /**
  * 遊戲核心邏輯 — MonopolyGame
  * 負責：回合管理、勝負判定、破產清算、存檔/讀檔
+ *
+ * <p>所有會動到地產狀態的操作都交給 {@link PropertyMarket}，這裡不自己改持有人、
+ * 抵押或建築等級；存檔只是把規則層的狀態抄下來，讀檔則交給
+ * {@link PropertyMarket#restore} 寫回，因此 UI 不會出現繞過規則的修改。
  */
 public final class MonopolyGame {
 
     public static final String SAVE_MAGIC = "WINTER_VILLAGE_MONOPOLY_V1";
+
+    /** 破產清算與讀檔共用的規則服務；它本身不含狀態，所有狀態都在地產物件上。 */
+    private static final PropertyMarket PROPERTY_MARKET = new PropertyMarket();
 
     private MonopolyGame() { /* 純靜態工具 */ }
 
@@ -67,15 +77,19 @@ public final class MonopolyGame {
     // 破產清算
     // ─────────────────────────────────────────────────────────────
 
+    /**
+     * 破產清算：把玩家名下所有地產收歸銀行（拆屋、清抵押、移除持有人），餘額歸零並標記破產。
+     *
+     * @param p 破產玩家
+     */
     public static void liquidateAndMarkBankrupt(WinterVillagePlayerHUD.Player p) {
         if (p == null) return;
-        List<WinterVillagePlayerHUD.PropertyData> owned = new ArrayList<>(p.getOwnedProperties());
-        for (WinterVillagePlayerHUD.PropertyData prop : owned) {
-            while (prop.getBuildingCount() > 0) {
-                try { prop.removeBuilding(); } catch (Exception ignored) { break; }
+        // 複製一份再走訪，因為 repossess 會從玩家的持有清單中移除地產。
+        List<Buyable> owned = new ArrayList<>(p.getOwnedProperties());
+        for (Buyable asset : owned) {
+            if (asset instanceof Property property) {
+                PROPERTY_MARKET.repossess(property);
             }
-            prop.setMortgaged(false);
-            p.removeProperty(prop);
         }
         p.setBalance(0);
         p.setBankrupt(true);
@@ -90,6 +104,8 @@ public final class MonopolyGame {
         public int lastDiceSum;
         public int turnNumber;
     }
+
+    private record PropertySnapshot(int tileIndex, String ownerId, int buildings, boolean mortgaged) { }
 
     public static void save(Path file,
                             ObservableList<WinterVillagePlayerHUD.Player> players,
@@ -124,6 +140,8 @@ public final class MonopolyGame {
                                  ObservableList<WinterVillagePlayerHUD.Player> players,
                                  ObservableList<WinterVillagePlayerHUD.PropertyData> board) throws IOException {
         if (file == null) throw new IOException("Load path is null");
+        Objects.requireNonNull(players, "players");
+        Objects.requireNonNull(board, "board");
         SaveState state = new SaveState();
         state.currentPlayerIndex = 0;
         state.lastDiceSum = 7;
@@ -131,58 +149,75 @@ public final class MonopolyGame {
 
         List<String[]> playerLines = new ArrayList<>();
         List<String[]> propLines = new ArrayList<>();
-
         try (BufferedReader r = Files.newBufferedReader(file)) {
             String magic = r.readLine();
             if (!SAVE_MAGIC.equals(magic)) throw new IOException("Not a Winter Village Monopoly save file");
             String line;
             while ((line = r.readLine()) != null) {
-                if (line.startsWith("currentPlayerIndex=")) state.currentPlayerIndex = parseEq(line);
-                else if (line.startsWith("lastDiceSum="))    state.lastDiceSum = parseEq(line);
-                else if (line.startsWith("turnNumber="))     state.turnNumber = parseEq(line);
-                else if (line.startsWith("PLAYER|"))         playerLines.add(line.split("\\|", -1));
-                else if (line.startsWith("PROP|"))           propLines.add(line.split("\\|", -1));
+                try {
+                    if (line.startsWith("currentPlayerIndex=")) state.currentPlayerIndex = parseEq(line);
+                    else if (line.startsWith("lastDiceSum=")) state.lastDiceSum = parseEq(line);
+                    else if (line.startsWith("turnNumber=")) state.turnNumber = parseEq(line);
+                    else if (line.startsWith("PLAYER|")) playerLines.add(line.split("\\|", -1));
+                    else if (line.startsWith("PROP|")) propLines.add(line.split("\\|", -1));
+                } catch (RuntimeException malformed) {
+                    throw new IOException("Malformed save record: " + line, malformed);
+                }
             }
         }
 
-        players.clear();
         Map<String, WinterVillagePlayerHUD.Player> byId = new HashMap<>();
+        List<WinterVillagePlayerHUD.Player> stagedPlayers = new ArrayList<>();
         for (String[] parts : playerLines) {
             if (parts.length < 11) continue;
-            WinterVillagePlayerHUD.Player p = new WinterVillagePlayerHUD.Player(
-                    parts[1], parts[2], parts[3], parts[4], Integer.parseInt(parts[5]));
-            p.setPosition(Integer.parseInt(parts[6]));
-            p.restoreJailState(Boolean.parseBoolean(parts[7]), Integer.parseInt(parts[8]));
-            int cards = Integer.parseInt(parts[9]);
-            for (int i = 0; i < cards; i++) p.addGetOutOfJailCard();
-            if (Boolean.parseBoolean(parts[10])) p.setBankrupt(true);
-            players.add(p);
-            byId.put(p.getId(), p);
+            try {
+                WinterVillagePlayerHUD.Player p = new WinterVillagePlayerHUD.Player(
+                        parts[1], parts[2], parts[3], parts[4], Integer.parseInt(parts[5]));
+                int position = Integer.parseInt(parts[6]);
+                int jailTurns = Integer.parseInt(parts[8]);
+                int cards = Integer.parseInt(parts[9]);
+                if (position < 0 || position >= WinterVillagePlayerHUD.Player.BOARD_SIZE || jailTurns < 0 || cards < 0)
+                    throw new IllegalArgumentException("Player values out of range");
+                p.setPosition(position);
+                p.restoreJailState(Boolean.parseBoolean(parts[7]), jailTurns);
+                for (int i = 0; i < cards; i++) p.addGetOutOfJailCard();
+                if (Boolean.parseBoolean(parts[10])) p.setBankrupt(true);
+                if (byId.put(p.getId(), p) != null) throw new IllegalArgumentException("Duplicate player id: " + p.getId());
+                stagedPlayers.add(p);
+            } catch (RuntimeException malformed) {
+                throw new IOException("Malformed player record", malformed);
+            }
         }
 
         Map<Integer, WinterVillagePlayerHUD.PropertyData> byTile = new HashMap<>();
-        for (WinterVillagePlayerHUD.PropertyData pd : board) {
-            byTile.put(pd.getTileIndex(), pd);
-            while (pd.getBuildingCount() > 0) {
-                try { pd.removeBuilding(); } catch (Exception ignored) { break; }
-            }
-            pd.setMortgaged(false);
-            if (pd.getOwner() != null) pd.getOwner().removeProperty(pd);
-        }
-
+        for (WinterVillagePlayerHUD.PropertyData pd : board) byTile.put(pd.getTileIndex(), pd);
+        List<PropertySnapshot> stagedProperties = new ArrayList<>();
+        Set<Integer> seenTiles = new HashSet<>();
         for (String[] parts : propLines) {
             if (parts.length < 5) continue;
-            WinterVillagePlayerHUD.PropertyData pd = byTile.get(Integer.parseInt(parts[1]));
-            if (pd == null) continue;
-            if (!"NONE".equals(parts[2])) {
-                WinterVillagePlayerHUD.Player owner = byId.get(parts[2]);
-                if (owner != null) owner.addProperty(pd);
+            try {
+                int tileIndex = Integer.parseInt(parts[1]);
+                int buildings = Integer.parseInt(parts[3]);
+                WinterVillagePlayerHUD.PropertyData pd = byTile.get(tileIndex);
+                if (pd == null) continue;
+                if (!seenTiles.add(tileIndex)) throw new IllegalArgumentException("Duplicate property tile: " + tileIndex);
+                if (buildings < 0 || buildings > 5 || (!(pd.getModel() instanceof monopoly.property.Developable) && buildings != 0))
+                    throw new IllegalArgumentException("Invalid building level for tile: " + tileIndex);
+                String ownerId = parts[2];
+                if (!"NONE".equals(ownerId) && !byId.containsKey(ownerId))
+                    throw new IllegalArgumentException("Unknown owner id: " + ownerId);
+                stagedProperties.add(new PropertySnapshot(tileIndex, ownerId, buildings, Boolean.parseBoolean(parts[4])));
+            } catch (RuntimeException malformed) {
+                throw new IOException("Malformed property record", malformed);
             }
-            int buildings = Integer.parseInt(parts[3]);
-            for (int i = 0; i < buildings; i++) {
-                try { pd.addBuilding(); } catch (Exception ignored) { break; }
-            }
-            pd.setMortgaged(Boolean.parseBoolean(parts[4]));
+        }
+
+        // All input and domain values are validated before the live collections or board are changed.
+        players.setAll(stagedPlayers);
+        for (WinterVillagePlayerHUD.PropertyData pd : board) PROPERTY_MARKET.restore(null, pd.getModel(), false, 0);
+        for (PropertySnapshot property : stagedProperties) {
+            WinterVillagePlayerHUD.Player owner = "NONE".equals(property.ownerId()) ? null : byId.get(property.ownerId());
+            PROPERTY_MARKET.restore(owner, byTile.get(property.tileIndex()).getModel(), property.mortgaged(), property.buildings());
         }
         return state;
     }
