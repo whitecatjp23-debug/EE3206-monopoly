@@ -89,11 +89,19 @@ public class WinterVillageBridge implements WinterVillagePlayerHUD.WinterVillage
     }
 
     @Override
-    public void onPropertyPurchased(WinterVillagePlayerHUD.Player buyer, WinterVillagePlayerHUD.PropertyData property) {}
+    public void onPropertyPurchased(WinterVillagePlayerHUD.Player buyer, WinterVillagePlayerHUD.PropertyData property) {
+        // 3D 棋盤目前只顯示格子外觀；持有人與地契狀態由 HUD 的共用規則模型呈現。
+    }
+
     @Override
-    public void onBuildingUpdated(WinterVillagePlayerHUD.Player owner, WinterVillagePlayerHUD.PropertyData property, int newBuildingLevel) {}
+    public void onBuildingUpdated(WinterVillagePlayerHUD.Player owner, WinterVillagePlayerHUD.PropertyData property, int newBuildingLevel) {
+        // 建築模型尚未對應到 3D 格子；保留回呼以供未來視覺同步。
+    }
+
     @Override
-    public void onTradeExecuted(WinterVillagePlayerHUD.Player p1, WinterVillagePlayerHUD.Player p2) {}
+    public void onTradeExecuted(WinterVillagePlayerHUD.Player p1, WinterVillagePlayerHUD.Player p2) {
+        // 交易只改變共用的規則模型，3D 場景沒有需要額外同步的棋盤狀態。
+    }
 
     @Override
     public void onTurnEnded(WinterVillagePlayerHUD.Player nextPlayer) {
