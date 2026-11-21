@@ -67,4 +67,19 @@ public abstract class AbstractDevelopableProperty extends AbstractProperty imple
     }
     buildingLevel--;
   }
+
+  /**
+   * 直接把建築等級設成指定值。
+   *
+   * <p><b>只供讀檔還原使用</b>（{@link PropertyMarket#restore}），因為存檔裡記錄的
+   * 是「還原當時的等級」，不是一次合法的建造或拆除。正常建造／拆除請走
+   * {@link PropertyDevelopment}，否則會跳過平均建造、付款與集滿整組等規則。
+   *
+   * @param level 0～5 的建築等級
+   * @throws IllegalArgumentException 等級超出範圍時
+   */
+  final void restoreBuildingLevel(int level) {
+    BuildingLevel.fromLevel(level); // 超範圍就拋例外，避免寫入不合法的狀態
+    buildingLevel = level;
+  }
 }

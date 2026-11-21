@@ -539,6 +539,38 @@ public final class PropertyTests {
       checkEquals(0, buyer.getOwnedProperties().size(), "買家資產清單為空");
     });
 
+    scenario("還原至同一持有人時移除失敗 → 資產清單維持不變", () -> {
+      Board board = BoardFactory.createClassicBoard();
+      PropertyMarket market = new PropertyMarket();
+      Property boardwalk = propertyAt(board, 39);
+      TestPlayer owner = new TestPlayer("地主", 1500);
+      market.buy(owner, boardwalk);
+      owner.failNextRemoveProperty(true);
+
+      market.restore(owner, boardwalk, false, 0);
+      checkEquals(owner, boardwalk.getOwner(), "持有人維持不變");
+      check(owner.getOwnedProperties().contains(boardwalk), "原持有人資產清單維持不變");
+      check(!boardwalk.isMortgaged(), "抵押狀態維持不變");
+      checkEquals(BuildingLevel.NONE, ((StreetProperty) boardwalk).getBuildingLevel(),
+          "建築等級維持不變");
+    });
+
+    scenario("轉讓時原持有人移除失敗 → 所有權與清單維持不變", () -> {
+      Board board = BoardFactory.createClassicBoard();
+      PropertyMarket market = new PropertyMarket();
+      Property boardwalk = propertyAt(board, 39);
+      TestPlayer from = new TestPlayer("原地主", 1500);
+      TestPlayer to = new TestPlayer("新地主", 1500);
+      market.buy(from, boardwalk);
+      from.failNextRemoveProperty(true);
+
+      expectThrows(IllegalStateException.class,
+          () -> market.transfer(from, to, boardwalk), "移除資產失敗會往外拋");
+      checkEquals(from, boardwalk.getOwner(), "地產所有權仍屬原地主");
+      check(from.getOwnedProperties().contains(boardwalk), "原地主仍持有資產清單項目");
+      check(!to.getOwnedProperties().contains(boardwalk), "新地主沒有多出資產");
+    });
+
     scenario("購買時扣款失敗 → 所有權還原", () -> {
       Board board = BoardFactory.createClassicBoard();
       PropertyMarket market = new PropertyMarket();
@@ -551,6 +583,41 @@ public final class PropertyTests {
       checkEquals(null, boardwalk.getOwner(), "地產回到無人持有");
       checkEquals(1500, buyer.getBalance(), "買家餘額未變");
       checkEquals(0, buyer.getOwnedProperties().size(), "買家資產清單為空");
+    });
+
+    scenario("購買扣款失敗且移除補償失敗 → 所有權仍還原", () -> {
+      Board board = BoardFactory.createClassicBoard();
+      PropertyMarket market = new PropertyMarket();
+      Property boardwalk = propertyAt(board, 39);
+      TestPlayer buyer = new TestPlayer("買家", 1500);
+      buyer.failNextRemoveProperty(true);
+      buyer.failNextDecMoney(true);
+
+      expectThrows(IllegalStateException.class,
+          () -> market.buy(buyer, boardwalk), "扣款失敗會往外拋");
+      checkEquals(null, boardwalk.getOwner(), "地產回到無人持有");
+      checkEquals(1, buyer.getOwnedProperties().size(),
+          "移除補償自身失敗時保留已記錄的補償失敗狀態");
+    });
+
+    scenario("破產收回具建築地產時移除失敗 → 狀態還原", () -> {
+      Board board = BoardFactory.createClassicBoard();
+      PropertyMarket market = new PropertyMarket();
+      PropertyDevelopment development = new PropertyDevelopment();
+      StreetProperty mediterranean = (StreetProperty) propertyAt(board, 1);
+      StreetProperty baltic = (StreetProperty) propertyAt(board, 3);
+      TestPlayer owner = new TestPlayer("地主", 5000);
+      market.buy(owner, mediterranean);
+      market.buy(owner, baltic);
+      development.build(owner, mediterranean);
+      development.build(owner, baltic);
+      owner.failNextRemoveProperty(true);
+
+      expectThrows(IllegalStateException.class, () -> market.repossess(mediterranean),
+          "移除資產失敗會往外拋");
+      checkEquals(owner, mediterranean.getOwner(), "持有人還原");
+      checkEquals(BuildingLevel.HOUSE_1, mediterranean.getBuildingLevel(), "建築等級還原");
+      check(owner.getOwnedProperties().contains(mediterranean), "玩家資產清單保有地產");
     });
 
     scenario("收租時入帳失敗 → 租金退還付款方", () -> {
