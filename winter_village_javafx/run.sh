@@ -22,11 +22,24 @@ if [ ! -f "$ASSET" ]; then
   ASSET="$DIR/assets/winter_village_sample.glb"
 fi
 
-exec java \
+# JDK 21 fails before main() when the classpath contains a non-BMP character
+# (the emoji in this workspace folder name). Stage the classpath at an ASCII
+# path instead of renaming the project folder; assets stay at their real path.
+STAGE="$(mktemp -d "${TMPDIR:-/tmp}/winter-village-launch.XXXXXX")"
+cleanup() {
+  rm -rf "$STAGE"
+}
+trap cleanup EXIT
+mkdir -p "$STAGE/lib"
+cp -R "$DIR/out/classes" "$STAGE/classes"
+cp "$DIR"/lib/*.jar "$STAGE/lib/"
+
+java \
   --module-path "$JFX" --add-modules javafx.controls,javafx.swing \
   -Dwinter.village.profile="$PROFILE" \
   -Dwinter.village.asset="$ASSET" \
   -Dwinter.village.tokens.root="$DIR/assets/tokens" \
   -Dwinter.village.dice.root="$DIR/assets/dice" \
-  -cp "$DIR/out/classes:$DIR/lib/*" \
+  -Dwinter.village.hotels.root="$DIR/assets/hotels" \
+  -cp "$STAGE/classes:$STAGE/lib/*" \
   wintervillage.WinterVillageApp "$@"

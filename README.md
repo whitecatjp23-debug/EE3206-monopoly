@@ -60,6 +60,8 @@ java ... -Dwinter.village.asset=/absolute/path/model.glb ...
   MONOPOLY banner, with a lift/stand/hold/reverse draw animation.
 - Rules integration hooks: automatic or rules-owned dice movement, explicit
   step and tile setters, custom card decks, and draw callbacks.
+- Property development: build 1–4 green houses on a street tile, then upgrade
+  them to a red or green hotel. Same-tile replacement and clearing are included.
 - Orbit camera, zoom, reset, lighting, and HUD.
 
 ## Project Layout
@@ -88,6 +90,8 @@ java ... -Dwinter.village.asset=/absolute/path/model.glb ...
   conventions, and rules integration.
 - [`winter_village_javafx/docs/RULES_API.md`](winter_village_javafx/docs/RULES_API.md):
   detailed rules-team integration guide.
+- [`winter_village_javafx/docs/PROPERTY_PLACEMENT_API.md`](winter_village_javafx/docs/PROPERTY_PLACEMENT_API.md):
+  property placement API, house/hotel rules, and project structure.
 - [`winter_village_javafx/README.md`](winter_village_javafx/README.md): project
   build, controls, and layout notes.
 

@@ -62,8 +62,13 @@ java ... -Dwinter.village.asset=/absolute/path/model.glb ...
 - `C`: draw a public resource card (blue).
 - `T`: return all six tokens to GO.
 - `R` / `Home`: restore the current profile's initial camera.
-- HUD buttons: Roll Dice, Activation Card, Resource Card, Reset Tokens, and
-  Reset Camera.
+- `B`: open the property build dialog; build 1–4 houses, upgrade to a hotel,
+  or clear the selected tile.
+- HUD buttons: Build Property, Roll Dice, Activation Card, Resource Card,
+  Reset Tokens, and Reset Camera.
+
+See [`docs/PROPERTY_PLACEMENT_API.md`](docs/PROPERTY_PLACEMENT_API.md) for the
+property placement API and rules.
 
 ## Orientation
 
