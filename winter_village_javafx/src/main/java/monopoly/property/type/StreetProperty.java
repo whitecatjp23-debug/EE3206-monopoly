@@ -16,6 +16,8 @@ import monopoly.property.PropertyGroup;
 public final class StreetProperty extends AbstractDevelopableProperty {
   /** 租金表的等級數量：空地 + 4 棟房屋 + 酒店。 */
   public static final int RENT_LEVELS = 6;
+  /** 空地且持有人集滿整組時的租金倍率（官方規則）。 */
+  public static final int MONOPOLY_RENT_MULTIPLIER = 2;
 
   private final int[] rentTable;
 
@@ -66,6 +68,16 @@ public final class StreetProperty extends AbstractDevelopableProperty {
   }
 
   /**
+   * 回傳空地且持有人集滿整組時的租金（地契顯示用）。
+   *
+   * <p>與 {@link #calculateRent(int)} 的加倍規則共用同一個倍率常數，
+   * 因此地契上的「Monopoly Set」一列直接向這裡查，UI 不必自己再乘一次。
+   */
+  public int getMonopolyRent() {
+    return rentTable[0] * MONOPOLY_RENT_MULTIPLIER;
+  }
+
+  /**
    * 計算租金：依建築等級查表；空地且持有人集滿整組時加倍；抵押中不收租。
    *
    * @param diceTotal 骰子點數（街道不使用，保留給統一介面）
@@ -78,7 +90,7 @@ public final class StreetProperty extends AbstractDevelopableProperty {
     int level = getBuildingLevel().getLevel();
     int rent = rentTable[level];
     if (level == 0 && getGroup().isCompleteFor(getOwner())) {
-      return rent * 2;
+      return rent * MONOPOLY_RENT_MULTIPLIER;
     }
     return rent;
   }

@@ -149,7 +149,7 @@ public final class PropertyDevelopment {
       throw new InvalidActionException("必須平均拆除：先拆等級較高的地產。");
     }
 
-    int refund = property.getGroup().getBuildingCost() / 2;
+    int refund = property.getGroup().getBuildingRefund();
     target.sellBuilding();
     owner.gainMoney(refund);
     return refund;

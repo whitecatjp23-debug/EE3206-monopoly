@@ -67,11 +67,13 @@ public record BoardPropertyInfo(
    * 回傳組別的鍵值，可直接對應 UI 的顏色組別列舉常數。
    *
    * <p>例：{@code Brown} → {@code BROWN}、{@code Light Blue} → {@code LIGHT_BLUE}。
+   * 轉換規則本身住在規則層的 {@link monopoly.property.PropertyGroup#keyOf(String)}，
+   * 這裡只是轉呼叫，避免同一條規則出現第二份實作。
    *
    * @return 大寫、空白換成底線的組別名稱
    */
   public String groupKey() {
-    return groupName.toUpperCase(java.util.Locale.ROOT).replace(' ', '_');
+    return monopoly.property.PropertyGroup.keyOf(groupName);
   }
 
   /** 回傳所屬組別的可讀描述，供除錯輸出用。 */

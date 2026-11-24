@@ -4,6 +4,7 @@ import monopoly.Player;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 
 /**
@@ -49,14 +50,53 @@ public final class PropertyGroup {
     return name;
   }
 
+  /**
+   * 回傳組別名稱的鍵值：大寫、空白換成底線。
+   *
+   * <p>顯示層（例如 UI 的顏色組別列舉常數）需要一個穩定、可直接對應常數名稱的字串；
+   * 轉換規則只放在這裡一份，呼叫端不必各自重寫一次，也就不會出現兩種寫法。
+   *
+   * @return 例如 {@code Light Blue} → {@code LIGHT_BLUE}
+   */
+  public String key() {
+    return keyOf(name);
+  }
+
+  /**
+   * 把任意組別名稱轉成鍵值；與 {@link #key()} 共用同一份規則。
+   *
+   * <p>只握有組別名稱字串的呼叫端（例如棋盤快照）用這個方法，
+   * 不必為此自己再寫一次 {@code toUpperCase(...).replace(...)}。
+   *
+   * @param groupName 組別名稱
+   * @return 大寫、空白換成底線的名稱
+   */
+  public static String keyOf(String groupName) {
+    return Objects.requireNonNull(groupName, "groupName")
+        .toUpperCase(Locale.ROOT)
+        .replace(' ', '_');
+  }
+
   /** 回傳集滿整組所需的數量。 */
   public int getRequiredProperties() {
     return requiredProperties;
   }
 
-  /** 回傳每棟房屋／酒店的建造費用；0 表示此組別不能建造。 */
+  /**
+   * 回傳每棟房屋／酒店的建造費用；0 表示此組別不能建造。
+   */
   public int getBuildingCost() {
     return buildingCost;
+  }
+
+  /**
+   * 回傳拆除一級建築可退回的金額（半數建造費）。
+   *
+   * <p>「賣屋退半價」與「估算資產時的建築殘值」是同一條規則，只放在這裡一份：
+   * {@link PropertyDevelopment#sellBuilding} 用它算退款，UI 估算總資產也向它查。
+   */
+  public int getBuildingRefund() {
+    return buildingCost / 2;
   }
 
   /** 此組別是否可蓋房屋與酒店（只有街道可建造）。 */

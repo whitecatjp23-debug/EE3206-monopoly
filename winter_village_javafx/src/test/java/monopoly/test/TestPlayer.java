@@ -4,6 +4,7 @@ import monopoly.BankruptcyException;
 import monopoly.Buyable;
 import monopoly.InsufficientFundsException;
 import monopoly.Player;
+import monopoly.board.Board;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -134,13 +135,13 @@ public final class TestPlayer implements Player {
 
   @Override
   public void moveBy(int steps) {
-    this.position = Math.floorMod(this.position + steps, 40);
+    this.position = Math.floorMod(this.position + steps, Board.TILE_COUNT);
   }
 
   @Override
   public void sendToJail() {
     this.inJail = true;
-    this.position = 10;
+    this.position = Board.JAIL_INDEX;
   }
 
   @Override
