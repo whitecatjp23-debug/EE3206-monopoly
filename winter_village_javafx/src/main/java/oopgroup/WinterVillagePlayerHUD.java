@@ -26,7 +26,10 @@ import javafx.util.Duration;
 import monopoly.Buyable;
 import monopoly.board.Board;
 import monopoly.board.BoardFactory;
-import monopoly.board.tile.TaxTile;
+import monopoly.board.Movement;
+import monopoly.board.tile.FreeParkingTile;
+import monopoly.board.tile.GoTile;
+import monopoly.board.tile.JailTile;
 import monopoly.property.Developable;
 import monopoly.property.Property;
 import monopoly.property.PropertyDevelopment;
@@ -40,6 +43,9 @@ import java.io.IOException;
 import java.util.*;
 
 public class WinterVillagePlayerHUD extends Application {
+
+    /** 保釋金：付錢出獄與連三次沒擲出對子時強制繳交。 */
+    private static final int JAIL_BAIL = 50;
 
     public interface WinterVillageUIBridge {
         void onMatchStarted(List<Player> players);
@@ -203,7 +209,6 @@ public class WinterVillagePlayerHUD extends Application {
      * 因此 UI 只是讀者，不會另外保存一份所有權狀態。
      */
     public static class Player implements monopoly.Player {
-        public static final int BOARD_SIZE = 40; public static final int JAIL_POSITION = 10; public static final int GO_SALARY = 200;
         private final String id, name, tokenEmoji, hexColor;
         private final IntegerProperty balance = new SimpleIntegerProperty();
         private final IntegerProperty position = new SimpleIntegerProperty(0);
@@ -214,6 +219,8 @@ public class WinterVillagePlayerHUD extends Application {
 
         private int jailTurns = 0;
         private int getOutOfJailCards = 0;
+        /** 綁定的棋盤規則；{@link #moveBy(int)} 會轉呼叫它，因此 UI 不再自己算 {@code % 40}。 */
+        private Movement movement;
 
         public Player(String id, String name, String tokenEmoji, String hexColor, int startingCash) {
             this.id = id; this.name = name; this.tokenEmoji = tokenEmoji; this.hexColor = hexColor;
@@ -249,18 +256,22 @@ public class WinterVillagePlayerHUD extends Application {
             }
         }
 
-        /** 規則層的移動入口：與 UI 的 {@link #moveSteps(int)} 同一份邏輯（含經過 GO 的薪水）。 */
-        @Override public void moveBy(int steps) { moveSteps(steps); }
-
-        /** 依步數移動；經過或停在 GO 時發薪水，負數代表後退且不發薪水。 */
-        public void moveSteps(int steps) {
-            int next = position.get() + steps;
-            if (next >= BOARD_SIZE) addMoney(GO_SALARY);
-            position.set(((next % BOARD_SIZE) + BOARD_SIZE) % BOARD_SIZE);
+        /** 規則層的移動入口：委派給 {@link Movement}，UI 不再自行重算位置與 GO 薪水。 */
+        @Override public void moveBy(int steps) {
+            if (movement == null) throw new IllegalStateException("玩家尚未綁定棋盤，無法移動。");
+            if (steps >= 0) movement.advance(this, steps);
+            else            movement.retreat(this, -steps);
         }
 
-        /** 送進監獄：標記狀態並把位置移到監獄格。 */
-        @Override public void sendToJail() { inJail.set(true); jailTurns = 0; position.set(JAIL_POSITION); }
+        /**
+         * 綁定移動規則；由 HUD 在建立棋盤後統一呼叫。
+         *
+         * @param movement 綁定同一副棋盤的移動規則
+         */
+        public void bindMovement(Movement movement) { this.movement = movement; }
+
+        /** 送進監獄：標記狀態並把位置移到規則層定義的監獄格。 */
+        @Override public void sendToJail() { inJail.set(true); jailTurns = 0; position.set(Board.JAIL_INDEX); }
 
         /** 出獄：清除監獄狀態與累計回合。 */
         @Override public void releaseFromJail() { inJail.set(false); jailTurns = 0; }
@@ -590,6 +601,8 @@ public class WinterVillagePlayerHUD extends Application {
     private final ObservableList<Player> players = FXCollections.observableArrayList();
     /** 規則層的棋盤；地產狀態（持有人、抵押、建築）都保存在它身上。 */
     private Board modelBoard;
+    /** 綁定 {@link #modelBoard} 的移動與落地規則，HUD 與玩家都向它查詢。 */
+    private Movement movement;
     /** 棋盤地產的顯示卡，順序與索引一致；卡片本身只是 {@link Property} 的 adapter。 */
     private final ObservableList<PropertyData> boardProperties = FXCollections.observableArrayList();
     private final IntegerProperty currentPlayerIndex = new SimpleIntegerProperty(0);
@@ -999,6 +1012,14 @@ public class WinterVillagePlayerHUD extends Application {
         grid.add(l, 0, row); grid.add(v, 1, row);
     }
 
+    /**
+     * 手動查看某格時使用：依持有人決定要收租、提示已持有，或開購買／拍賣視窗。
+     *
+     * <p>落地流程不走這裡——租金已由 {@link Movement#land} 透過格的 {@code landOn} 收掉，
+     * 若再呼叫一次會重複收租；落地時要買地請用 {@link #openPurchaseModal}。
+     *
+     * @param prop 要查看的地產
+     */
     public void openBuyOrAuctionOverlay(PropertyData prop) {
         if (prop == null) return;
         Player current = getCurrentPlayer();
@@ -1019,6 +1040,17 @@ public class WinterVillagePlayerHUD extends Application {
             showCinematicAlert("ℹ ALREADY OWNED", prop.getName() + " is already owned by " + prop.getOwner().getName() + ".", "#2563EB");
             return;
         }
+        openPurchaseModal(prop, current);
+    }
+
+    /**
+     * 只有無主地產才會開的購買／拍賣視窗；不會收租。
+     *
+     * @param prop 無主地產
+     * @param current 要購買的玩家
+     */
+    private void openPurchaseModal(PropertyData prop, Player current) {
+        if (prop == null || prop.getOwner() != null) return;
         VBox modal = new VBox(16); modal.setMaxWidth(400); modal.setAlignment(Pos.CENTER); modal.setPadding(new Insets(22)); modal.setStyle("-fx-background-color: #F8FAFC; -fx-background-radius: 24;");
         VBox deedCard = buildTitleDeedVisual(prop, false);
         HBox buttons = new HBox(12); buttons.setAlignment(Pos.CENTER);
@@ -1178,13 +1210,13 @@ public class WinterVillagePlayerHUD extends Application {
         Button rollJailBtn = createInteractiveButton("🎲 Roll", "#2563EB", "#1D4ED8");
         rollJailBtn.setOnAction(e -> performRoll(p, true));
 
-        Button bailBtn = createInteractiveButton("Pay $50", "#16A34A", "#15803D");
+        Button bailBtn = createInteractiveButton("Pay $" + JAIL_BAIL, "#16A34A", "#15803D");
         bailBtn.setOnAction(e -> {
             try {
-                p.deductMoney(50); p.releaseFromJail();
+                p.deductMoney(JAIL_BAIL); p.releaseFromJail();
                 SoundFX.playCash(); closeModalOverlay();
                 refreshPlayerPortfolios(); updateTopTurnBanner();
-                showCinematicAlert("🔓 RELEASED", p.getName() + " paid $50 bail.", "#16A34A");
+                showCinematicAlert("🔓 RELEASED", p.getName() + " paid $" + JAIL_BAIL + " bail.", "#16A34A");
                 rollDiceButton.setDisable(false);
             } catch (InsufficientFundsException ex) { info.setText(ex.getMessage()); }
         });
@@ -1243,12 +1275,10 @@ public class WinterVillagePlayerHUD extends Application {
 
     private void handleJailRoll(Player p, int d1, int d2) {
         closeModalOverlay();
-        int oldPos = p.getPosition();
 
         if (d1 == d2) {
             p.releaseFromJail();
-            p.moveSteps(d1 + d2);
-            if (bridge != null) bridge.onPlayerMoved(p, oldPos, p.getPosition());
+            moveForward(p, d1 + d2);
             showCinematicAlert("🔓 DOUBLE ROLLED!", p.getName() + " rolled doubles and gets out of jail!", "#16A34A");
             refreshPlayerPortfolios();
             updateTopTurnBanner();
@@ -1258,10 +1288,9 @@ public class WinterVillagePlayerHUD extends Application {
             if (p.getJailTurns() >= 3) {
                 showCinematicAlert("🚔 FORCED BAIL", "Failed 3 times! " + p.getName() + " must pay $50 and move.", "#DC2626");
                 try {
-                    p.deductMoney(50);
+                    p.deductMoney(JAIL_BAIL);
                     p.releaseFromJail();
-                    p.moveSteps(d1 + d2);
-                    if (bridge != null) bridge.onPlayerMoved(p, oldPos, p.getPosition());
+                    moveForward(p, d1 + d2);
                     refreshPlayerPortfolios();
                     updateTopTurnBanner();
                     triggerLandingEvent(p);
@@ -1280,9 +1309,7 @@ public class WinterVillagePlayerHUD extends Application {
     }
 
     private void handleNormalRoll(Player p, int d1, int d2) {
-        int oldPos = p.getPosition();
-        p.moveSteps(lastDiceSum);
-        if (bridge != null) bridge.onPlayerMoved(p, oldPos, p.getPosition());
+        moveForward(p, lastDiceSum);
 
         if (d1 == d2) {
             showCinematicAlert("✨ DOUBLES ROLLED!", p.getName() + " gets another turn after this.", "#2563EB");
@@ -1292,61 +1319,92 @@ public class WinterVillagePlayerHUD extends Application {
         triggerLandingEvent(p);
     }
 
+    /**
+     * 讓玩家前進並把位移通知 3D 棋盤。
+     *
+     * <p>位置回繞與經過 GO 的薪水都由 {@link Movement#advance} 決定，
+     * 這裡只把起點與落點轉給 {@link WinterVillageUIBridge} 播放動畫。
+     *
+     * @param p 要移動的玩家
+     * @param steps 前進步數
+     */
+    private void moveForward(Player p, int steps) {
+        Movement.Move move = movement.advance(p, steps);
+        if (bridge != null) bridge.onPlayerMoved(p, move.fromIndex(), move.toIndex());
+    }
+
+    /**
+     * 等 3D 棋子走到落點後，執行該格的落地規則。
+     *
+     * <p>「這一格會發生什麼事」完全由規則層決定：{@link Movement#land} 會呼叫格子的
+     * {@code landOn}（收租、扣稅、送監獄），再回報一個 {@link Movement.Landing}；
+     * 這裡只依回報的事件決定要顯示什麼，不再自行比對索引或 {@code instanceof}。
+     *
+     * @param p 剛移動完的玩家
+     */
     private void triggerLandingEvent(Player p) {
-        int pos = p.getPosition();
-
         PauseTransition waitFor3DMove = new PauseTransition(Duration.seconds(1.2));
-        waitFor3DMove.setOnFinished(evt -> {
-            if (pos == 30) {
-                int oldPos = p.getPosition();
-                p.sendToJail();
-                if (bridge != null) bridge.onPlayerTeleported(p, oldPos, Player.JAIL_POSITION);
-                refreshPlayerPortfolios();
-                updateTopTurnBanner();
-                rollDiceButton.setDisable(false);
-                showCinematicAlert("🚔 GO TO JAIL", "You have been arrested and sent to Jail!", "#DC2626");
-                return;
-            }
-
-            if (pos == 4 || pos == 38) {
-                // 稅額一律向規則層的 TaxTile 查，避免 UI 硬寫的金額與棋盤資料不一致。
-                String taxName = modelBoard.getTile(pos).getName();
-                int taxAmount = modelBoard.getTile(pos) instanceof TaxTile tax ? tax.getAmount() : 0;
-                processTaxTile(p, taxAmount, taxName);
-                return;
-            }
-
-            if (pos == 20 || pos == 10) {
-                if (pos == 20) showCinematicAlert("🅿 FREE PARKING", "Take a break, nothing happens here.", "#94A3B8");
-                else           showCinematicAlert("👮 JUST VISITING", "Don't worry, you are just visiting the jail.", "#94A3B8");
-                rollDiceButton.setDisable(false);
-                return;
-            }
-
-            if (pos == 2 || pos == 17 || pos == 33) {
-                processCardEffect(p, false);
-            } else if (pos == 7 || pos == 22 || pos == 36) {
-                processCardEffect(p, true);
-            } else {
-                PropertyData prop = findPropertyAt(pos);
-                if (prop != null) openBuyOrAuctionOverlay(prop);
-                else               rollDiceButton.setDisable(false);
-            }
-        });
+        waitFor3DMove.setOnFinished(evt -> resolveLanding(p));
         waitFor3DMove.play();
     }
 
-    private void processTaxTile(Player p, int amount, String taxName) {
+    /** 執行落地規則並呈現結果。 */
+    private void resolveLanding(Player p) {
+        int oldPos = p.getPosition();
+        Movement.Landing landing;
         try {
-            p.deductMoney(amount);
-            SoundFX.playCash();
+            landing = movement.land(p, lastDiceSum);
+        } catch (monopoly.InsufficientFundsException | monopoly.BankruptcyException ex) {
             refreshPlayerPortfolios();
             updateTopTurnBanner();
-            showCinematicAlert("💸 " + taxName.toUpperCase(), p.getName() + " paid $" + amount + " " + taxName + "!", "#DC2626");
-            rollDiceButton.setDisable(false);
-        } catch (InsufficientFundsException ex) {
-            showCinematicAlert("⚠ BANKRUPT!", p.getName() + " cannot afford " + taxName + "!", "#DC2626");
+            showCinematicAlert("⚠ BANKRUPT!", p.getName() + " cannot afford " + modelBoard.getTile(p.getPosition()).getName() + "!", "#DC2626");
             handleBankruptcy(p);
+            return;
+        }
+
+        refreshPlayerPortfolios();
+        updateTopTurnBanner();
+
+        switch (landing.event()) {
+            case GO_TO_JAIL -> {
+                // 位置已由格子規則移到監獄；這裡只把這段位移播給 3D 棋盤。
+                if (bridge != null) bridge.onPlayerTeleported(p, oldPos, p.getPosition());
+                rollDiceButton.setDisable(false);
+                showCinematicAlert("🚔 GO TO JAIL", "You have been arrested and sent to Jail!", "#DC2626");
+            }
+            case TAX -> {
+                SoundFX.playCash();
+                rollDiceButton.setDisable(false);
+                showCinematicAlert("💸 " + landing.tileName().toUpperCase(), p.getName() + " paid $" + landing.amount() + " " + landing.tileName() + "!", "#DC2626");
+            }
+            case RENT -> {
+                // 租金已在格子規則裡付掉，這裡只負責告知金額。
+                SoundFX.playCash();
+                PropertyData prop = findPropertyAt(landing.tileIndex());
+                String ownerName = prop == null || prop.getOwner() == null ? "the bank" : prop.getOwner().getName();
+                showCinematicAlert("💸 RENT PAID!", p.getName() + " landed on " + landing.tileName() + " and paid $" + landing.amount() + " rent to " + ownerName + "!", "#EF4444");
+            }
+            case UNOWNED_PROPERTY -> {
+                PropertyData prop = findPropertyAt(landing.tileIndex());
+                if (prop != null) openPurchaseModal(prop, p);
+                else              rollDiceButton.setDisable(false);
+            }
+            case OWN_PROPERTY -> rollDiceButton.setDisable(false);
+            case CHANCE_CARD -> processCardEffect(p, true);
+            case COMMUNITY_CHEST_CARD -> processCardEffect(p, false);
+            case SALARY -> {
+                SoundFX.playCash();
+                rollDiceButton.setDisable(false);
+                showCinematicAlert("💰 SALARY", p.getName() + " collected $" + landing.amount() + " salary!", "#16A34A");
+            }
+            case NOTHING -> {
+                if (modelBoard.getTile(landing.tileIndex()) instanceof FreeParkingTile)
+                    showCinematicAlert("🅿 FREE PARKING", "Take a break, nothing happens here.", "#94A3B8");
+                else if (modelBoard.getTile(landing.tileIndex()) instanceof JailTile)
+                    showCinematicAlert("👮 JUST VISITING", "Don't worry, you are just visiting the jail.", "#94A3B8");
+                else
+                    rollDiceButton.setDisable(false);
+            }
         }
     }
 
@@ -1365,22 +1423,28 @@ public class WinterVillagePlayerHUD extends Application {
         int effect = rand.nextInt(isChance ? 12 : 10);
         String title = isChance ? "❓ CHANCE" : "🎁 COMMUNITY CHEST";
 
+        // 卡片只描述「要去哪裡」；實際位移、繞過 GO 的薪水與後退回繞都交給 Movement，
+        // 目標格也一律向規則層的棋盤查，UI 不再硬寫 0／39／5／12 這些索引。
+        final int lastProperty = modelBoard.lastPropertyIndex();
+        final int firstRailroad = modelBoard.firstPropertyIndexInGroup("Railroad");
+        final int firstUtility = modelBoard.firstPropertyIndexInGroup("Utility");
+
         final String[] msg = {""};
-        final int[] newPos = {p.getPosition()};
-        final boolean[] needMove = {false};
+        // -1 表示這張卡不移動；其餘是「前進到第幾格」。
+        final int[] targetIndex = {-1};
+        final boolean[] retreatThree = {false};
         final boolean[] goToJail = {false};
-        final boolean[] passGo = {false};
 
         if (isChance) {
             switch(effect) {
                 case 0 -> { p.addMoney(50); msg[0] = "Bank pays you dividend of $50!"; }
                 case 1 -> { try { p.deductMoney(50); msg[0] = "Pay poor tax of $50!"; } catch(InsufficientFundsException e){ handleBankruptcy(p); msg[0] = "Pay poor tax of $50! (BANKRUPT)"; } }
-                case 2, 3 -> { newPos[0] = 0; needMove[0] = true; passGo[0] = true; msg[0] = "Advance to GO! (Collect $200)"; }
+                case 2, 3 -> { targetIndex[0] = Board.GO_INDEX; msg[0] = "Advance to GO! (Collect $" + GoTile.SALARY + ")"; }
                 case 4, 5 -> { goToJail[0] = true; msg[0] = "Go directly to Jail! Do not pass GO!"; }
-                case 6 -> { newPos[0] = 39; needMove[0] = true; if(newPos[0] < p.getPosition()) passGo[0] = true; msg[0] = "Advance to Winter Summit Citadel!"; }
-                case 7 -> { newPos[0] = 5; needMove[0] = true; if(newPos[0] < p.getPosition()) passGo[0] = true; msg[0] = "Advance to North Star Station!"; }
-                case 8 -> { newPos[0] = 12; needMove[0] = true; if(newPos[0] < p.getPosition()) passGo[0] = true; msg[0] = "Advance to Alpine Power!"; }
-                case 9 -> { newPos[0] = (p.getPosition() - 3 + 40) % 40; needMove[0] = true; msg[0] = "Go back 3 spaces!"; }
+                case 6 -> { targetIndex[0] = lastProperty; msg[0] = "Advance to " + modelBoard.getTile(lastProperty).getName() + "!"; }
+                case 7 -> { targetIndex[0] = firstRailroad; msg[0] = "Advance to " + modelBoard.getTile(firstRailroad).getName() + "!"; }
+                case 8 -> { targetIndex[0] = firstUtility; msg[0] = "Advance to " + modelBoard.getTile(firstUtility).getName() + "!"; }
+                case 9 -> { retreatThree[0] = true; msg[0] = "Go back 3 spaces!"; }
                 case 10 -> { p.addGetOutOfJailCard(); msg[0] = "Keep this Get Out of Jail Free card!"; }
                 case 11 -> { try { p.deductMoney(15); msg[0] = "Speeding fine, pay $15!"; } catch(InsufficientFundsException e){ handleBankruptcy(p); msg[0] = "Speeding fine, pay $15! (BANKRUPT)"; } }
             }
@@ -1388,7 +1452,7 @@ public class WinterVillagePlayerHUD extends Application {
             switch(effect) {
                 case 0 -> { p.addMoney(200); msg[0] = "Bank error in your favor. Collect $200!"; }
                 case 1 -> { try { p.deductMoney(50); msg[0] = "Doctor's fee. Pay $50!"; } catch(InsufficientFundsException e){ handleBankruptcy(p); msg[0] = "Doctor's fee. Pay $50! (BANKRUPT)"; } }
-                case 2 -> { newPos[0] = 0; needMove[0] = true; passGo[0] = true; msg[0] = "Advance to GO! (Collect $200)"; }
+                case 2 -> { targetIndex[0] = Board.GO_INDEX; msg[0] = "Advance to GO! (Collect $" + GoTile.SALARY + ")"; }
                 case 3 -> { goToJail[0] = true; msg[0] = "Go to Jail!"; }
                 case 4 -> { p.addGetOutOfJailCard(); msg[0] = "Keep this Get Out of Jail Free card!"; }
                 case 5 -> { p.addMoney(100); msg[0] = "You inherit $100!"; }
@@ -1401,15 +1465,15 @@ public class WinterVillagePlayerHUD extends Application {
 
         int oldPos = p.getPosition();
 
-        if (passGo[0]) p.addMoney(200);
-
         if (goToJail[0]) {
-            p.sendToJail();
-            if (bridge != null) bridge.onPlayerTeleported(p, oldPos, Player.JAIL_POSITION);
-        } else if (needMove[0]) {
-            p.setPosition(newPos[0]);
-            if (bridge != null) bridge.onPlayerTeleported(p, oldPos, newPos[0]);
+            movement.sendToJail(p);
+        } else if (targetIndex[0] >= 0) {
+            movement.advanceTo(p, targetIndex[0]);
+        } else if (retreatThree[0]) {
+            movement.retreat(p, 3);
         }
+        final boolean moved = goToJail[0] || targetIndex[0] >= 0 || retreatThree[0];
+        if (moved && bridge != null) bridge.onPlayerTeleported(p, oldPos, p.getPosition());
 
         SoundFX.playAlert();
         refreshPlayerPortfolios();
@@ -1423,7 +1487,8 @@ public class WinterVillagePlayerHUD extends Application {
 
         okBtn.setOnAction(e -> {
             closeModalOverlay();
-            if (needMove[0] && !goToJail[0]) {
+            // 卡片把玩家移到別的格子時，落點仍要跑一次該格的規則；進監獄則不再落地。
+            if (moved && !goToJail[0]) {
                 PauseTransition p3 = new PauseTransition(Duration.seconds(1.5));
                 p3.setOnFinished(ev -> triggerLandingEvent(p));
                 p3.play();
@@ -1506,6 +1571,7 @@ public class WinterVillagePlayerHUD extends Application {
         if (file == null) return;
         try {
             MonopolyGame.SaveState st = MonopolyGame.load(file.toPath(), players, boardProperties);
+            bindPlayersToMovement();
             currentPlayerIndex.set(st.currentPlayerIndex);
             lastDiceSum = st.lastDiceSum;
             turnNumber = st.turnNumber;
@@ -1600,10 +1666,24 @@ public class WinterVillagePlayerHUD extends Application {
     private void setupWinterBoardData() {
         boardProperties.clear();
         modelBoard = BoardFactory.createWinterVillageBoard();
+        movement = new Movement(modelBoard);
+        bindPlayersToMovement();
         for (int index = 0; index < Board.TILE_COUNT; index++) {
             Property modelProperty = modelBoard.getPropertyAt(index);
             if (modelProperty == null) continue; // 事件格（GO、機會、稅…）不是地產
             boardProperties.add(new PropertyData(index, modelProperty));
+        }
+    }
+
+    /**
+     * 讓每位玩家都使用同一份移動規則。
+     *
+     * <p>讀檔會換掉整個玩家清單，因此換人之後要再綁定一次；
+     * 移動、經過 GO 的薪水與監獄位置都只有規則層這一份實作。
+     */
+    private void bindPlayersToMovement() {
+        for (Player player : players) {
+            player.bindMovement(movement);
         }
     }
 

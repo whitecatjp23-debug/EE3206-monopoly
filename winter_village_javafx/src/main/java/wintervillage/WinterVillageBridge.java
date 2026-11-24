@@ -1,6 +1,7 @@
 package wintervillage;
 
 import javafx.scene.Node;
+import monopoly.board.Board;
 import oopgroup.WinterVillagePlayerHUD;
 import wintervillage.cards.CardType;
 import wintervillage.tokens.PlayerTokenLayer;
@@ -52,7 +53,8 @@ public class WinterVillageBridge implements WinterVillagePlayerHUD.WinterVillage
         int playerIndex = hud.getPlayers().indexOf(player);
 
         if (playerIndex >= 0 && playerIndex < tokenLayer.getPlayerCount()) {
-            int forwardSteps = (toTile - fromTile + 40) % 40;
+            // 步數一律用規則層的格數換算，不硬寫 40。
+            int forwardSteps = Math.floorMod(toTile - fromTile, Board.TILE_COUNT);
             // ★ 手動強制移動
             tokenLayer.forceMovePlayerSteps(playerIndex, forwardSteps);
         }

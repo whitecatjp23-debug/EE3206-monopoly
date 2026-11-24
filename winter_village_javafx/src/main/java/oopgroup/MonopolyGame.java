@@ -176,7 +176,7 @@ public final class MonopolyGame {
                 int position = Integer.parseInt(parts[6]);
                 int jailTurns = Integer.parseInt(parts[8]);
                 int cards = Integer.parseInt(parts[9]);
-                if (position < 0 || position >= WinterVillagePlayerHUD.Player.BOARD_SIZE || jailTurns < 0 || cards < 0)
+                if (position < 0 || position >= monopoly.board.Board.TILE_COUNT || jailTurns < 0 || cards < 0)
                     throw new IllegalArgumentException("Player values out of range");
                 p.setPosition(position);
                 p.restoreJailState(Boolean.parseBoolean(parts[7]), jailTurns);
