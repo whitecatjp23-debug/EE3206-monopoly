@@ -2,6 +2,7 @@ package oopgroup;
 
 import javafx.collections.ObservableList;
 import monopoly.Buyable;
+import monopoly.property.BuildingLevel;
 import monopoly.property.Property;
 import monopoly.property.PropertyMarket;
 
@@ -201,7 +202,7 @@ public final class MonopolyGame {
                 WinterVillagePlayerHUD.PropertyData pd = byTile.get(tileIndex);
                 if (pd == null) continue;
                 if (!seenTiles.add(tileIndex)) throw new IllegalArgumentException("Duplicate property tile: " + tileIndex);
-                if (buildings < 0 || buildings > 5 || (!(pd.getModel() instanceof monopoly.property.Developable) && buildings != 0))
+                if (buildings < 0 || buildings > BuildingLevel.HOTEL.getLevel() || (!(pd.getModel() instanceof monopoly.property.Developable) && buildings != 0))
                     throw new IllegalArgumentException("Invalid building level for tile: " + tileIndex);
                 String ownerId = parts[2];
                 if (!"NONE".equals(ownerId) && !byId.containsKey(ownerId))

@@ -30,9 +30,11 @@ import monopoly.board.Movement;
 import monopoly.board.tile.FreeParkingTile;
 import monopoly.board.tile.GoTile;
 import monopoly.board.tile.JailTile;
+import monopoly.property.BuildingLevel;
 import monopoly.property.Developable;
 import monopoly.property.Property;
 import monopoly.property.PropertyDevelopment;
+import monopoly.property.PropertyGroup;
 import monopoly.property.PropertyMarket;
 
 import javax.sound.sampled.AudioFormat;
@@ -46,6 +48,8 @@ public class WinterVillagePlayerHUD extends Application {
 
     /** 保釋金：付錢出獄與連三次沒擲出對子時強制繳交。 */
     private static final int JAIL_BAIL = 50;
+    /** 官方規則：連續三回合未擲出對子後必須保釋。 */
+    private static final int MAX_JAIL_TURNS = 3;
 
     public interface WinterVillageUIBridge {
         void onMatchStarted(List<Player> players);
@@ -100,23 +104,27 @@ public class WinterVillagePlayerHUD extends Application {
         public InvalidPropertyOperationException(String message) { super(message); }
     }
 
+    /**
+     * 顏色組別的「顯示」資料：主題名稱與顏色。
+     *
+     * <p>組別大小、建造費用、能否建造這些<b>規則</b>不放在這裡，
+     * 一律向規則層的 {@link PropertyGroup} 查（名稱由 {@link PropertyGroup#key()} 對應常數名稱）；
+     * 這個列舉只回答「顯示成什麼樣子」，因此規則改變時不會有第二份數字要同步。
+     */
     public enum ColorGroup {
-        BROWN("Timber Creek", 2, 50, "#8D5B4C"), LIGHT_BLUE("Glacier Pass", 3, 50, "#38BDF8"),
-        PINK("Aurora Woods", 3, 100, "#F472B6"), ORANGE("Fireside Lodge", 3, 100, "#FB923C"),
-        RED("Cardinal Peak", 3, 150, "#F87171"), YELLOW("Sunlit Ridge", 3, 150, "#FACC15"),
-        GREEN("Evergreen Pine", 3, 200, "#4ADE80"), DARK_BLUE("Frostbite Summit", 2, 200, "#60A5FA"),
-        RAILROAD("Polar Express", 4, 0, "#94A3B8"), UTILITY("Alpine Works", 2, 0, "#CBD5E1");
+        BROWN("Timber Creek", "#8D5B4C"), LIGHT_BLUE("Glacier Pass", "#38BDF8"),
+        PINK("Aurora Woods", "#F472B6"), ORANGE("Fireside Lodge", "#FB923C"),
+        RED("Cardinal Peak", "#F87171"), YELLOW("Sunlit Ridge", "#FACC15"),
+        GREEN("Evergreen Pine", "#4ADE80"), DARK_BLUE("Frostbite Summit", "#60A5FA"),
+        RAILROAD("Polar Express", "#94A3B8"), UTILITY("Alpine Works", "#CBD5E1");
 
-        private final String themeName; private final int setSize; private final int buildingCost; private final String hexColor;
-        ColorGroup(String themeName, int setSize, int buildingCost, String hexColor) {
-            this.themeName = themeName; this.setSize = setSize; this.buildingCost = buildingCost; this.hexColor = hexColor;
+        private final String themeName; private final String hexColor;
+        ColorGroup(String themeName, String hexColor) {
+            this.themeName = themeName; this.hexColor = hexColor;
         }
         public String getThemeName() { return themeName; }
-        public int getSetSize() { return setSize; }
-        public int getBuildingCost() { return buildingCost; }
         public String getHexColor() { return hexColor; }
         public Color getFxColor() { return Color.web(hexColor); }
-        public boolean isBuildable() { return buildingCost > 0; }
     }
 
     /**
@@ -128,7 +136,6 @@ public class WinterVillagePlayerHUD extends Application {
      * 它會再轉呼叫 {@link PropertyMarket} 與 {@link PropertyDevelopment}。
      */
     public static class PropertyData {
-        public static final int HOTEL_LEVEL = 5;
         private final int tileIndex;
         private final Property model;
         private final ColorGroup colorGroup;
@@ -143,13 +150,15 @@ public class WinterVillagePlayerHUD extends Application {
         public PropertyData(int tileIndex, Property model) {
             this.tileIndex = tileIndex;
             this.model = Objects.requireNonNull(model, "model");
-            // 規則層的組別名稱（Brown、Light Blue …）直接對應顏色列舉常數。
-            this.colorGroup = ColorGroup.valueOf(
-                    model.getGroup().getName().toUpperCase(Locale.ROOT).replace(' ', '_'));
+            // 組別名稱 → 顏色列舉常數的對應規則只在規則層，這裡直接沿用。
+            this.colorGroup = ColorGroup.valueOf(model.getGroup().key());
         }
 
         /** 回傳規則層的地產物件，供交易服務與存檔使用。 */
         public Property getModel() { return model; }
+
+        /** 回傳規則層的組別；集滿數量、建造費用與可否建造都向它查。 */
+        public PropertyGroup getGroup() { return model.getGroup(); }
 
         /** 依規則層的租金規則計算租金（含集滿整組加倍、鐵路數量、公用事業倍率）。 */
         public int calculateRent(int diceSum) { return model.calculateRent(diceSum); }
@@ -169,27 +178,36 @@ public class WinterVillagePlayerHUD extends Application {
         /** 回傳抵押可取得的金額。 */
         public int getMortgageValue() { return model.getMortgageValue(); }
 
-        /** 回傳每棟房屋／酒店的建造費用。 */
+        /** 回傳每棟房屋／酒店的建造費用；不可建造的組別為 0。 */
         public int getBuildingCost() { return model.getGroup().getBuildingCost(); }
 
         /** 回傳租金表副本（地契顯示用）。 */
         public int[] getRentTiers() { return model.getRentTiers(); }
+
+        /** 回傳集滿整組時的空地租金；非街道地產回傳 0（地契顯示用）。 */
+        public int getMonopolyRent() {
+            return model instanceof monopoly.property.type.StreetProperty street
+                ? street.getMonopolyRent() : 0;
+        }
 
         /** 回傳持有人；持有人不是 HUD 玩家時回傳 null。 */
         public Player getOwner() {
             return model.getOwner() instanceof Player hudPlayer ? hudPlayer : null;
         }
 
-        /** 回傳建築等級（0～5）；不可建造的地產永遠是 0。 */
-        public int getBuildingCount() {
-            return model instanceof Developable developable ? developable.getBuildingLevel().getLevel() : 0;
+        /** 回傳建築等級；不可建造的地產回報 {@link BuildingLevel#NONE}。 */
+        public BuildingLevel getBuildingLevel() {
+            return model instanceof Developable developable ? developable.getBuildingLevel() : BuildingLevel.NONE;
         }
 
+        /** 回傳建築等級（0～5）；不可建造的地產永遠是 0。 */
+        public int getBuildingCount() { return getBuildingLevel().getLevel(); }
+
         /** 回傳是否已蓋到酒店。 */
-        public boolean hasHotel() { return getBuildingCount() == HOTEL_LEVEL; }
+        public boolean hasHotel() { return getBuildingLevel().isHotel(); }
 
         /** 回傳房屋數；酒店不算房屋。 */
-        public int getHouseCount() { return getBuildingCount() < HOTEL_LEVEL ? getBuildingCount() : 0; }
+        public int getHouseCount() { return hasHotel() ? 0 : getBuildingCount(); }
 
         /** 回傳是否處於抵押狀態。 */
         public boolean isMortgaged() { return model.isMortgaged(); }
@@ -308,25 +326,21 @@ public class WinterVillagePlayerHUD extends Application {
         @Override public ObservableList<Buyable> getOwnedProperties() { return ownedProperties; }
 
         /**
-         * 統計玩家在指定顏色組別持有的地產數。
+         * 找出玩家持有地產中屬於指定顯示組別的規則層組別。
          *
-         * <p>組別名稱由規則層的 {@link PropertyGroup} 決定（{@code Brown}、{@code Light Blue} …），
-         * 這裡只是把它對應到 UI 的 {@link ColorGroup}，不再另外保存一份擁有關係。
+         * <p>擁有數量與「是否集滿」都由 {@link PropertyGroup} 回答，這裡只負責
+         * 「顯示組別 → 規則層組別」的對應，避免 UI 自己再算一次集合大小。
+         *
+         * @param g 顯示用的顏色組別
+         * @return 對應的規則層組別；玩家在此組沒有任何地產時回傳 null
          */
-        public int countOwnedInGroup(ColorGroup g) {
-            int count = 0;
+        public PropertyGroup ownedGroup(ColorGroup g) {
             for (Buyable owned : ownedProperties) {
-                if (owned instanceof Property property && colorGroupOf(property) == g) count++;
+                if (owned instanceof Property property && g.name().equals(property.getGroup().key())) {
+                    return property.getGroup();
+                }
             }
-            return count;
-        }
-
-        /** 判斷玩家是否集滿指定顏色組別。 */
-        public boolean hasFullColorSet(ColorGroup g) { return countOwnedInGroup(g) == g.getSetSize(); }
-
-        /** 把規則層的組別名稱轉成 UI 的顏色組別。 */
-        private static ColorGroup colorGroupOf(Property property) {
-            return ColorGroup.valueOf(property.getGroup().getName().toUpperCase(Locale.ROOT).replace(' ', '_'));
+            return null;
         }
 
         /** 估算總資產：現金＋未抵押地產的抵押價＋建築殘值（半價）。 */
@@ -335,7 +349,7 @@ public class WinterVillagePlayerHUD extends Application {
             for (Buyable owned : ownedProperties) {
                 if (!(owned instanceof Property property)) continue;
                 int level = property instanceof Developable developable ? developable.getBuildingLevel().getLevel() : 0;
-                total += level * (property.getGroup().getBuildingCost() / 2);
+                total += level * property.getGroup().getBuildingRefund();
                 if (!property.isMortgaged()) total += property.getMortgageValue();
             }
             return total;
@@ -439,10 +453,10 @@ public class WinterVillagePlayerHUD extends Application {
             }
         }
 
-        /** 拆除一級建築並退回半數建造費。 */
-        public void sellHouseOrHotel(Player owner, PropertyData target) throws InvalidPropertyOperationException {
+        /** 拆除一級建築並退回半數建造費；回傳實際退回的金額。 */
+        public int sellHouseOrHotel(Player owner, PropertyData target) throws InvalidPropertyOperationException {
             try {
-                development.sellBuilding(owner, target.getModel());
+                return development.sellBuilding(owner, target.getModel());
             } catch (monopoly.InvalidActionException e) {
                 throw new InvalidPropertyOperationException(e.getMessage());
             }
@@ -914,14 +928,16 @@ public class WinterVillagePlayerHUD extends Application {
 
         FlowPane setBadges = new FlowPane(4, 4);
         for (ColorGroup g : ColorGroup.values()) {
-            int ownedCount = player.countOwnedInGroup(g);
-            if (ownedCount > 0) {
-                boolean complete = (ownedCount == g.getSetSize());
-                Label pill = new Label(g.getThemeName() + " " + ownedCount + "/" + g.getSetSize() + (complete ? " ★" : ""));
-                pill.setFont(Font.font("System", FontWeight.BOLD, 9)); pill.setTextFill(Color.WHITE); pill.setPadding(new Insets(2, 6, 2, 6));
-                pill.setStyle("-fx-background-color: " + g.getHexColor() + "; -fx-background-radius: 8;");
-                setBadges.getChildren().add(pill);
-            }
+            PropertyGroup group = player.ownedGroup(g);
+            if (group == null) continue;
+            int ownedCount = group.countOwnedBy(player);
+            if (ownedCount <= 0) continue;
+            // 集合大小由規則層決定（2、3 或 4 格），不在 UI 另存一份。
+            boolean complete = group.isCompleteFor(player);
+            Label pill = new Label(g.getThemeName() + " " + ownedCount + "/" + group.getRequiredProperties() + (complete ? " ★" : ""));
+            pill.setFont(Font.font("System", FontWeight.BOLD, 9)); pill.setTextFill(Color.WHITE); pill.setPadding(new Insets(2, 6, 2, 6));
+            pill.setStyle("-fx-background-color: " + g.getHexColor() + "; -fx-background-radius: 8;");
+            setBadges.getChildren().add(pill);
         }
 
         VBox deedListContainer = new VBox(6); deedListContainer.setPadding(new Insets(6));
@@ -981,9 +997,9 @@ public class WinterVillagePlayerHUD extends Application {
         banner.getChildren().addAll(sub, title);
         GridPane table = new GridPane(); table.setHgap(20); table.setVgap(7); table.setAlignment(Pos.CENTER);
         int[] tiers = prop.getRentTiers();
-        if (prop.getColorGroup().isBuildable()) {
+        if (prop.getGroup().isBuildable()) {
             addRentRow(table, 0, "Base Rent:", "$" + tiers[0], prop.getBuildingCount() == 0);
-            addRentRow(table, 1, "Monopoly Set (2x):", "$" + (tiers[0] * 2), false);
+            addRentRow(table, 1, "Monopoly Set (2x):", "$" + prop.getMonopolyRent(), false);
             addRentRow(table, 2, "1 Winter Cabin 🏡:", "$" + tiers[1], prop.getBuildingCount() == 1);
             addRentRow(table, 3, "2 Winter Cabins 🏡🏡:", "$" + tiers[2], prop.getBuildingCount() == 2);
             addRentRow(table, 4, "3 Winter Cabins:", "$" + tiers[3], prop.getBuildingCount() == 3);
@@ -1131,7 +1147,7 @@ public class WinterVillagePlayerHUD extends Application {
             try { propertyService.buildHouseOrHotel(p, sel); SoundFX.playCash(); feedbackLbl.setText("✔ Built on " + sel.getName() + "! New Rent: $" + sel.calculateRent(lastDiceSum)); feedbackLbl.setTextFill(Color.web("#16A34A")); if (bridge != null) bridge.onBuildingUpdated(p, sel, sel.getBuildingCount()); listView.refresh(); refreshPlayerPortfolios(); showCinematicAlert("🏗 BUILDING UPGRADED!", p.getName() + " upgraded " + sel.getName() + " (Level " + sel.getBuildingCount() + ")!", "#16A34A"); }
             catch (Exception ex) { feedbackLbl.setText("⚠ " + ex.getMessage()); feedbackLbl.setTextFill(Color.web("#DC2626")); } });
         sellBtn.setOnAction(e -> { PropertyData sel = listView.getSelectionModel().getSelectedItem(); if (sel == null) return;
-            try { propertyService.sellHouseOrHotel(p, sel); SoundFX.playCash(); feedbackLbl.setText("💰 Sold building on " + sel.getName() + " for +$" + (sel.getBuildingCost() / 2)); listView.refresh(); refreshPlayerPortfolios(); }
+            try { int refund = propertyService.sellHouseOrHotel(p, sel); SoundFX.playCash(); feedbackLbl.setText("💰 Sold building on " + sel.getName() + " for +$" + refund); listView.refresh(); refreshPlayerPortfolios(); }
             catch (Exception ex) { feedbackLbl.setText("⚠ " + ex.getMessage()); feedbackLbl.setTextFill(Color.web("#DC2626")); } });
         mortBtn.setOnAction(e -> { PropertyData sel = listView.getSelectionModel().getSelectedItem(); if (sel == null) return;
             try { propertyService.mortgageProperty(p, sel); SoundFX.playCash(); feedbackLbl.setText("🏦 Mortgaged " + sel.getName() + " for +$" + sel.getMortgageValue()); listView.refresh(); refreshPlayerPortfolios(); }
@@ -1202,7 +1218,7 @@ public class WinterVillagePlayerHUD extends Application {
         Player p = getCurrentPlayer();
         VBox box = new VBox(16); box.setMaxWidth(400); box.setPadding(new Insets(24)); box.setAlignment(Pos.CENTER); box.setStyle("-fx-background-color: white; -fx-background-radius: 24;");
         Label title = new Label("🚔 WINTER VILLAGE JAIL"); title.setFont(Font.font("System", FontWeight.EXTRA_BOLD, 18)); title.setTextFill(Color.web("#9333EA"));
-        Label info = new Label("You are in jail. Turn " + p.getJailTurns() + "/3.\nRoll a double to get out, pay $50, or use a card.");
+        Label info = new Label("You are in jail. Turn " + p.getJailTurns() + "/" + MAX_JAIL_TURNS + ".\nRoll a double to get out, pay $" + JAIL_BAIL + ", or use a card.");
         info.setWrapText(true); info.setAlignment(Pos.CENTER);
 
         HBox btns = new HBox(12); btns.setAlignment(Pos.CENTER);
@@ -1285,8 +1301,8 @@ public class WinterVillagePlayerHUD extends Application {
             triggerLandingEvent(p);
         } else {
             p.incrementJailTurns();
-            if (p.getJailTurns() >= 3) {
-                showCinematicAlert("🚔 FORCED BAIL", "Failed 3 times! " + p.getName() + " must pay $50 and move.", "#DC2626");
+            if (p.getJailTurns() >= MAX_JAIL_TURNS) {
+                showCinematicAlert("🚔 FORCED BAIL", "Failed 3 times! " + p.getName() + " must pay $" + JAIL_BAIL + " and move.", "#DC2626");
                 try {
                     p.deductMoney(JAIL_BAIL);
                     p.releaseFromJail();
@@ -1299,7 +1315,7 @@ public class WinterVillagePlayerHUD extends Application {
                     rollDiceButton.setDisable(false);
                 }
             } else {
-                showCinematicAlert("🚔 NO DOUBLES", "You stay in jail. Turn " + p.getJailTurns() + "/3.", "#9333EA");
+                showCinematicAlert("🚔 NO DOUBLES", "You stay in jail. Turn " + p.getJailTurns() + "/" + MAX_JAIL_TURNS + ".", "#9333EA");
                 // ★ 延遲換人，等 3D 骰子轉完
                 PauseTransition pt = new PauseTransition(Duration.seconds(1.5));
                 pt.setOnFinished(e -> advanceToNextPlayer());
