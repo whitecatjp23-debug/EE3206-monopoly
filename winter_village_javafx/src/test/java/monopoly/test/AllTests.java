@@ -16,6 +16,7 @@ public final class AllTests {
     System.out.println("=== 大富翁：經濟／棋盤／地產 測試 ===");
     EconomyTests.run();
     BoardTests.run();
+    MovementTests.run();
     PropertyTests.run();
 
     System.out.println();
