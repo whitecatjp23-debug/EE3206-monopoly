@@ -27,6 +27,8 @@ public final class Board {
   public static final int TILE_COUNT = 40;
   /** GO 所在的索引。 */
   public static final int GO_INDEX = 0;
+  /** 監獄所在的索引；UI 與存檔驗證都向這裡查，不再各自硬寫 10。 */
+  public static final int JAIL_INDEX = 10;
 
   private final List<Tile> tiles;
 
@@ -123,6 +125,43 @@ public final class Board {
   public Property getPropertyAt(int index) {
     Tile tile = getTile(index);
     return tile instanceof PropertyHolder holder ? holder.getProperty() : null;
+  }
+
+  /**
+   * 回傳棋盤上最後一格地產的索引（官方棋盤是 Boardwalk，本專案固定為第 39 格）。
+   *
+   * <p>「前進到最後一格地產」這類事件卡需要這個位置，呼叫端不必自己硬寫 {@code 39}。
+   *
+   * @return 最後一格地產的索引
+   * @throws IllegalStateException 棋盤上沒有任何地產時
+   */
+  public int lastPropertyIndex() {
+    for (int index = TILE_COUNT - 1; index >= 0; index--) {
+      if (getPropertyAt(index) != null) {
+        return index;
+      }
+    }
+    throw new IllegalStateException("棋盤上沒有任何地產。");
+  }
+
+  /**
+   * 依組別名稱找出第一格地產（例如 {@code "Railroad"} 取得第一條鐵路）。
+   *
+   * <p>「前進到最近的鐵路／公用事業」這類事件卡只需要知道「第一格在哪」，
+   * 不該由 UI 硬寫索引；組別名稱與 {@code Property#getGroup()#getName()} 相同。
+   *
+   * @param groupName 組別名稱
+   * @return 符合的格子索引；找不到時回傳 {@code -1}
+   */
+  public int firstPropertyIndexInGroup(String groupName) {
+    Objects.requireNonNull(groupName, "groupName");
+    for (int index = 0; index < TILE_COUNT; index++) {
+      Property property = getPropertyAt(index);
+      if (property != null && property.getGroup().getName().equals(groupName)) {
+        return index;
+      }
+    }
+    return -1;
   }
 
   /**
