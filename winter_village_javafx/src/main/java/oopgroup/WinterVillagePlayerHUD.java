@@ -19,7 +19,6 @@ import javafx.scene.shape.Circle;
 import javafx.scene.shape.Rectangle;
 import javafx.scene.text.Font;
 import javafx.scene.text.FontWeight;
-import javafx.scene.text.TextAlignment;
 import javafx.stage.FileChooser;
 import javafx.stage.Stage;
 import javafx.util.Duration;
@@ -552,8 +551,9 @@ public class WinterVillagePlayerHUD extends Application {
             switchScreenWithFade(mainMenuPane, gameHudPane);
 
             Player firstPlayer = getCurrentPlayer();
+            rollDiceButton.setDisable(firstPlayer.isAI()); // ★ 强制重置骰子按钮状态
+
             if (firstPlayer.isAI()) {
-                rollDiceButton.setDisable(true);
                 PauseTransition pt = new PauseTransition(Duration.seconds(1.5));
                 pt.setOnFinished(ev -> {
                     if (!isMatchActive || getCurrentPlayer() != firstPlayer) return;
@@ -1428,14 +1428,15 @@ public class WinterVillagePlayerHUD extends Application {
         turnNumber = MonopolyGame.bumpTurn(turnNumber);
 
         isDoubleRoll = false;
-        rollDiceButton.setDisable(false);
+
         if (bridge != null) bridge.onTurnEnded(getCurrentPlayer());
         refreshPlayerPortfolios();
         updateTopTurnBanner();
 
         Player curr = getCurrentPlayer();
+        rollDiceButton.setDisable(curr.isAI()); // ★ 根据玩家类型直接设置
+
         if (curr.isAI()) {
-            rollDiceButton.setDisable(true);
             PauseTransition pt = new PauseTransition(Duration.seconds(1.5));
             pt.setOnFinished(e -> {
                 if (!isMatchActive || getCurrentPlayer() != curr) return; // ★ 拦截
@@ -1553,6 +1554,9 @@ public class WinterVillagePlayerHUD extends Application {
 
             SoundFX.playFanfare();
             showCinematicAlert("📂 GAME LOADED", "Restored " + players.size() + " players, turn " + turnNumber + ".", "#16A34A");
+
+            Player curr = getCurrentPlayer();
+            rollDiceButton.setDisable(curr.isAI()); // ★ 读档后强制重置按钮状态
 
             if (!gameHudPane.isVisible()) {
                 isMatchActive = true; // ★ 开启游戏状态
