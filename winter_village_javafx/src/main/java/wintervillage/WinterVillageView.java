@@ -1,5 +1,9 @@
 package wintervillage;
 
+import javafx.animation.Interpolator;
+import javafx.animation.PauseTransition;
+import javafx.animation.ScaleTransition;
+import javafx.animation.SequentialTransition;
 import javafx.geometry.Bounds;
 import javafx.geometry.Insets;
 import javafx.geometry.Point3D;
@@ -16,6 +20,7 @@ import javafx.scene.SceneAntialiasing;
 import javafx.scene.SubScene;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
+import javafx.scene.effect.DropShadow;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
 import javafx.scene.layout.BorderPane;
@@ -29,8 +34,12 @@ import javafx.scene.paint.Color;
 import javafx.scene.shape.MeshView;
 import javafx.scene.transform.Affine;
 import javafx.scene.transform.Transform;
+import javafx.util.Duration;
 import wintervillage.asset.ModelAssetLoader;
+import wintervillage.board.BoardGeometry;
 import wintervillage.board.MonopolyBoardModel;
+import wintervillage.board.PropertyHotelLayer;
+import wintervillage.board.PropertyHotelLayer.HotelStyle;
 import wintervillage.board.TileDef;
 import wintervillage.board.TileType;
 import wintervillage.cards.CardController;
@@ -47,7 +56,7 @@ import java.util.Locale;
 public final class WinterVillageView extends StackPane {
 
     private final WinterVillageProfile profile = WinterVillageProfile.active();
-    private final boolean showHud; // ★ 新增這行
+    private final boolean showHud;
     private final Group worldRoot = new Group();
     private final PerspectiveCamera camera = new PerspectiveCamera(true);
     private final SubScene subScene;
@@ -57,6 +66,7 @@ public final class WinterVillageView extends StackPane {
     private PlayerTokenLayer playerTokens;
     private DiceController diceController;
     private CardController cardController;
+    private PropertyHotelLayer propertyHotels;
     private Label tokenStatus;
     private Label diceStatus;
     private Label cardStatus;
@@ -75,7 +85,7 @@ public final class WinterVillageView extends StackPane {
     }
 
     public WinterVillageView(boolean showHud) {
-        this.showHud = showHud; // ★ 新增這行
+        this.showHud = showHud;
         getStyleClass().add("winter-village-view");
         setStyle("-fx-background-color: radial-gradient(center 50% 42%, radius 78%,"
                 + " #b9c8d6 0%, #9fb2c2 58%, #7f95aa 100%);");
@@ -115,14 +125,10 @@ public final class WinterVillageView extends StackPane {
     public PerspectiveCamera getCamera() { return camera; }
     public OrbitCameraController getCameraController() { return cameraController; }
     public Group getModelRoot() { return modelRoot; }
-
-    // ★ 這是你要的 Getter，變數名稱已經修正為 playerTokens
-    public PlayerTokenLayer getPlayerTokenLayer() {
-        return this.playerTokens;
-    }
-
+    public PlayerTokenLayer getPlayerTokenLayer() { return this.playerTokens; }
     public DiceController getDiceController() { return diceController; }
     public CardController getCardController() { return cardController; }
+    public PropertyHotelLayer getPropertyHotels() { return propertyHotels; }
     public WinterVillageProfile getProfile() { return profile; }
 
     private void configureCamera() {
@@ -184,6 +190,9 @@ public final class WinterVillageView extends StackPane {
                     profile.boardWidth, profile.boardX, profile.boardY, profile.boardZ);
             worldRoot.getChildren().add(board);
 
+            // 房产层（房子 / 旅馆）
+            propertyHotels = new PropertyHotelLayer(worldRoot, profile);
+
             playerTokens = new PlayerTokenLayer(worldRoot, profile);
             playerTokens.setOnPlayerMoved(this::onPlayerMoved);
             playerTokens.setOnPlayerMoveStarted(
@@ -213,6 +222,63 @@ public final class WinterVillageView extends StackPane {
                     + " -fx-background-radius: 12; -fx-padding: 18 22 18 22;");
             StackPane.setAlignment(error, Pos.CENTER);
             getChildren().add(error);
+        }
+    }
+
+    /**
+     * 供 Bridge 调用：按规则层 BuildingLevel（0–5）播放建造 / 升级动画。
+     * BuildingLevel：NONE(0)、HOUSE_1(1) ~ HOUSE_4(4)、HOTEL(5)。
+     *
+     * <p>ID 规则来自 {@link PropertyHotelLayer}：</p>
+     * <ul>
+     *   <li>房子：{@code PropertyHouse_<tileIndex>_<index>}（index 从 0 开始）</li>
+     *   <li>旅馆：{@code PropertyHotel_<assetId>_tile_<tileIndex>}</li>
+     * </ul>
+     */
+    public void animateBuildingUpgrade(int tileIndex, int buildingLevel) {
+        if (worldRoot == null || propertyHotels == null) return;
+        if (tileIndex < 0 || tileIndex >= BoardGeometry.TILES) return;
+
+        Node target;
+        boolean isHotel = buildingLevel >= PropertyHotelLayer.MAX_HOUSES + 1;
+
+        if (isHotel) {
+            HotelStyle style = propertyHotels.hotelAt(tileIndex);
+            if (style == null) return;
+            target = worldRoot.lookup(
+                    "#PropertyHotel_" + style.assetId() + "_tile_" + tileIndex);
+        } else {
+            if (buildingLevel < 1) return;
+            // 第 buildingLevel 栋房子，index = buildingLevel - 1
+            target = worldRoot.lookup(
+                    "#PropertyHouse_" + tileIndex + "_" + (buildingLevel - 1));
+        }
+        if (target == null) return;
+
+        // 弹出动画：0.01 → 1.12 → 1.0
+        target.setScaleX(0.01);
+        target.setScaleY(0.01);
+        target.setScaleZ(0.01);
+
+        ScaleTransition grow = new ScaleTransition(Duration.millis(220), target);
+        grow.setFromX(0.01); grow.setToX(1.12);
+        grow.setFromY(0.01); grow.setToY(1.12);
+        grow.setFromZ(0.01); grow.setToZ(1.12);
+
+        ScaleTransition settle = new ScaleTransition(Duration.millis(140), target);
+        settle.setToX(1.0); settle.setToY(1.0); settle.setToZ(1.0);
+
+        SequentialTransition pop = new SequentialTransition(grow, settle);
+        pop.setInterpolator(Interpolator.EASE_OUT);
+        pop.play();
+
+        // 升级为旅馆时，额外播放金色闪光
+        if (isHotel) {
+            DropShadow glow = new DropShadow(20, Color.web("#FFD966"));
+            target.setEffect(glow);
+            PauseTransition pause = new PauseTransition(Duration.millis(260));
+            pause.setOnFinished(e -> target.setEffect(null));
+            pause.play();
         }
     }
 
@@ -255,7 +321,7 @@ public final class WinterVillageView extends StackPane {
     }
 
     private void onDiceTurnComplete() {
-        if (!showHud) return; // ★ 新增這行，如果是被 HUD 控制，就不執行 3D 內建的移動邏輯
+        if (!showHud) return;
         DiceController.RollResult result = diceController.getLastResult();
         if (result != null) {
             setDiceStatus("骰子：" + result.die1() + " + " + result.die2()
@@ -333,7 +399,7 @@ public final class WinterVillageView extends StackPane {
 
     private void onCardDismissed(CardController.DrawnCard drawn) {
         int player = lastMovedPlayer;
-        if (!showHud) return; // ★ 新增這行，如果是被 HUD 控制，就不執行 3D 內建的移動邏輯
+        if (!showHud) return;
         CardDefinition card = drawn.card();
 
         if (card.targetTile() >= 0) {

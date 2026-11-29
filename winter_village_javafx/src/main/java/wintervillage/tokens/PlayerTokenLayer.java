@@ -30,8 +30,12 @@ import java.util.function.BiConsumer;
 public final class PlayerTokenLayer {
 
     private static final Color[] PLAYER_COLORS = {
-            Color.web("#E0343E"), Color.web("#2E86C1"), Color.web("#2E9E5B"),
-            Color.web("#F4D03F"), Color.web("#8E44AD"), Color.web("#E8871E"),
+            Color.web("#DC2626"), // Alice 红
+            Color.web("#2563EB"), // Bob 蓝
+            Color.web("#D97706"), // Charlie 橙黄
+            Color.web("#16A34A"), // Diana 绿
+            Color.web("#9333EA"), // Evan 紫
+            Color.web("#0891B2")  // Fiona 青
     };
     private static final String[] COLOR_NAMES = {"红", "蓝", "绿", "黄", "紫", "橙"};
 
@@ -53,9 +57,7 @@ public final class PlayerTokenLayer {
     private BiConsumer<Integer, Integer> onMovementFinished;
     private BiConsumer<Integer, Integer> onPlayerMoveStarted;
 
-    // ★ 新增：控制是否允許 3D 系統自動移動棋子
     private boolean autoMoveEnabled = true;
-    // ★ 新增：記錄當前動畫，方便強制中斷
     private Timeline currentTimeline;
 
     public PlayerTokenLayer(Group parent, WinterVillageProfile profile) {
@@ -75,7 +77,6 @@ public final class PlayerTokenLayer {
     public int getTurnIndex() { return nextPlayer; }
     public boolean isAnimating() { return animating; }
 
-    // ★ 新增：設定是否允許自動移動
     public void setAutoMoveEnabled(boolean enabled) {
         this.autoMoveEnabled = enabled;
     }
@@ -106,6 +107,38 @@ public final class PlayerTokenLayer {
 
     public void setTurnIndex(int index) {
         if (index >= 0 && index < players.size()) nextPlayer = index;
+    }
+
+    /**
+     * 更换某个玩家的棋子外形（HUD 开局选择后调用）。
+     *
+     * <p>会保留当前的可见性、缩放、旋转与所在格；旧节点从场景移除，
+     * 新节点按同样的颜色重新上色并放到同一格。</p>
+     */
+    public void setPlayerTokenType(int index, TokenType type) {
+        if (index < 0 || index >= players.size() || type == null) return;
+        PlayerToken player = players.get(index);
+        if (player.type() == type) return;
+
+        Group oldRoot = player.root();
+        boolean visible = oldRoot.isVisible();
+        double scaleX = oldRoot.getScaleX();
+        double scaleY = oldRoot.getScaleY();
+        double scaleZ = oldRoot.getScaleZ();
+        double rotate = oldRoot.getRotate();
+        int tile = player.tileIndex();
+
+        Group newRoot = buildTokenRoot(index, type, visible);
+        newRoot.setScaleX(scaleX);
+        newRoot.setScaleY(scaleY);
+        newRoot.setScaleZ(scaleZ);
+        newRoot.setRotate(rotate);
+
+        layer.getChildren().remove(oldRoot);
+        layer.getChildren().add(newRoot);
+
+        player.updateTypeAndRoot(type, newRoot);
+        layoutTile(tile, false);
     }
 
     public boolean movePlayerToTile(int index, int tile) {
@@ -143,7 +176,6 @@ public final class PlayerTokenLayer {
         return movePlayerSteps(nextPlayer, steps);
     }
 
-    // ★ 新增：強制停止目前動畫
     public void stopAnimation() {
         if (currentTimeline != null) {
             currentTimeline.stop();
@@ -152,7 +184,6 @@ public final class PlayerTokenLayer {
         animating = false;
     }
 
-    // ★ 新增：強制移動（無視 autoMoveEnabled 開關，由 HUD 手動呼叫）
     public boolean forceMovePlayerSteps(int index, int steps) {
         stopAnimation();
         boolean old = autoMoveEnabled;
@@ -163,7 +194,7 @@ public final class PlayerTokenLayer {
     }
 
     public boolean movePlayerSteps(int index, int steps) {
-        if (!autoMoveEnabled) return false; // 檢查開關
+        if (!autoMoveEnabled) return false;
         if (animating || steps == 0 || index < 0 || index >= players.size()) return false;
 
         if (currentTimeline != null) currentTimeline.stop();
@@ -225,7 +256,6 @@ public final class PlayerTokenLayer {
     }
 
     public void teleportPlayer(int index, int tile) {
-        // ★ 強制中斷動畫並解除鎖定
         stopAnimation();
 
         PlayerToken player = players.get(index);
@@ -259,26 +289,33 @@ public final class PlayerTokenLayer {
     }
 
     private void loadPlayers() {
-        Path root = resolveTokenRoot();
         TokenType[] types = TokenType.values();
         for (int index = 0; index < types.length; index++) {
             TokenType type = types[index];
-            Path path = root.resolve(type.fileName());
-            try {
-                Group model = ModelAssetLoader.load(path);
-                Color color = PLAYER_COLORS[index];
-                int bodyMeshes = recolorBody(model, color);
-                Group tokenRoot = new Group(model);
-                tokenRoot.setId("PlayerToken_" + index + "_" + type.id());
-                tokenRoot.setRotationAxis(Rotate.Y_AXIS);
-                tokenRoot.setTranslateY(tileTopY);
-                layer.getChildren().add(tokenRoot);
-                PlayerToken token = new PlayerToken(index, COLOR_NAMES[index], color, type, tokenRoot);
-                token.setTileIndex(0);
-                players.add(token);
-            } catch (IOException ex) {
-                throw new IllegalStateException("Failed to load player token: " + path, ex);
-            }
+            Group tokenRoot = buildTokenRoot(index, type, true);
+            layer.getChildren().add(tokenRoot);
+            PlayerToken token = new PlayerToken(
+                    index, COLOR_NAMES[index], PLAYER_COLORS[index], type, tokenRoot);
+            token.setTileIndex(0);
+            players.add(token);
+        }
+    }
+
+    /** 加载某种棋子模型、按玩家颜色重新上色，并包装成可放置的 root。 */
+    private Group buildTokenRoot(int index, TokenType type, boolean visible) {
+        Path root = resolveTokenRoot();
+        Path path = root.resolve(type.fileName());
+        try {
+            Group model = ModelAssetLoader.load(path);
+            recolorBody(model, PLAYER_COLORS[index]);
+            Group tokenRoot = new Group(model);
+            tokenRoot.setId("PlayerToken_" + index + "_" + type.id());
+            tokenRoot.setRotationAxis(Rotate.Y_AXIS);
+            tokenRoot.setTranslateY(tileTopY);
+            tokenRoot.setVisible(visible);
+            return tokenRoot;
+        } catch (IOException ex) {
+            throw new IllegalStateException("Failed to load player token: " + path, ex);
         }
     }
 
@@ -289,7 +326,9 @@ public final class PlayerTokenLayer {
         stack.add(model);
         while (!stack.isEmpty()) {
             Node node = stack.remove(stack.size() - 1);
-            if (node instanceof MeshView meshView && meshView.getId() != null && meshView.getId().startsWith("TOKEN_BODY")) {
+            if (node instanceof MeshView meshView
+                    && meshView.getId() != null
+                    && meshView.getId().startsWith("TOKEN_BODY")) {
                 if (bodyMaterial == null) {
                     bodyMaterial = new PhongMaterial(color);
                     if (meshView.getMaterial() instanceof PhongMaterial original) {

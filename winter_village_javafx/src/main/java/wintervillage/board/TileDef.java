@@ -1,11 +1,32 @@
 package wintervillage.board;
 
 import javafx.scene.paint.Color;
+import monopoly.board.Board;
+import monopoly.board.BoardFactory;
+import monopoly.board.tile.ChanceTile;
+import monopoly.board.tile.CommunityChestTile;
+import monopoly.board.tile.FreeParkingTile;
+import monopoly.board.tile.GoTile;
+import monopoly.board.tile.GoToJailTile;
+import monopoly.board.tile.JailTile;
+import monopoly.board.tile.TaxTile;
+import monopoly.board.tile.Tile;
+import monopoly.property.Property;
+import monopoly.property.type.RailroadProperty;
+import monopoly.property.type.StreetProperty;
+import monopoly.property.type.UtilityProperty;
+
+import java.util.Objects;
 
 /**
- * Immutable description of a single board tile. Consumers of the board can read
- * these definitions (name, type, group colour, price) to implement game logic,
- * without touching any rendering code.
+ * 棋盤格的顯示快照：名稱、類型、色帶與價格。
+ *
+ * <p>名稱、類型與價格全部由規則層的 {@link BoardFactory} 產生，這裡不再自行維護
+ * 第二份棋盤資料；因此 3D 棋盤顯示的格子一定和 {@code monopoly.board} 的規則棋盤、
+ * 以及 HUD 的地契資料是同一份。
+ *
+ * <p>只有「顏色」留在這一層：規則層的地產只描述組別名稱（{@code Brown}、{@code Railroad} …），
+ * 實際色碼屬於呈現細節，不應混進規則模型。
  */
 public final class TileDef {
 
@@ -15,7 +36,16 @@ public final class TileDef {
     private final Color color;
     private final int price;
 
-    public TileDef(int index, String name, TileType type, Color color, int price) {
+    /**
+     * 建立單一格子的顯示快照。
+     *
+     * @param index 棋盤索引（0～39）
+     * @param name 格子顯示名稱
+     * @param type 格子的語意類型
+     * @param color 色帶或強調色
+     * @param price 購買價格；非地產格為 0（稅款格為應繳金額）
+     */
+    private TileDef(int index, String name, TileType type, Color color, int price) {
         this.index = index;
         this.name = name;
         this.type = type;
@@ -23,31 +53,134 @@ public final class TileDef {
         this.price = price;
     }
 
+    /** 回傳格子索引（0～39）。 */
     public int index() {
         return index;
     }
 
+    /** 回傳格子顯示名稱。 */
     public String name() {
         return name;
     }
 
+    /** 回傳格子的語意類型。 */
     public TileType type() {
         return type;
     }
 
-    /** The property colour-group colour, or the tile accent colour. */
+    /** 回傳地產的色帶顏色；非街道格為該類型的強調色。 */
     public Color color() {
         return color;
     }
 
-    /** Purchase price; 0 for non-property tiles. */
+    /** 回傳購買價格；非地產格為 0。 */
     public int price() {
         return price;
     }
 
     // ------------------------------------------------------------------
-    // Colour helpers (classic Monopoly palette)
+    // 由規則層棋盤建立的快照
     // ------------------------------------------------------------------
+
+    /** 由規則棋盤換算出來的 40 格快照，第一次使用時建立並重複使用。 */
+    private static TileDef[] snapshot;
+
+    /**
+     * 回傳整副棋盤的顯示快照。
+     *
+     * <p>資料來源是 {@link BoardFactory#createWinterVillageBoard()}，因此名稱、價格與
+     * 格子類型都與規則層完全一致。回傳的是副本，呼叫端修改不會影響快取。
+     *
+     * @return 索引 0～39 的 40 個格子
+     */
+    public static TileDef[] all() {
+        if (snapshot == null) {
+            snapshot = buildSnapshot();
+        }
+        return snapshot.clone();
+    }
+
+    /** 走訪規則棋盤的 40 格，逐格轉成顯示快照。 */
+    private static TileDef[] buildSnapshot() {
+        Board board = BoardFactory.createWinterVillageBoard();
+        TileDef[] defs = new TileDef[Board.TILE_COUNT];
+        for (int index = 0; index < Board.TILE_COUNT; index++) {
+            Tile tile = board.getTile(index);
+            Property property = board.getPropertyAt(index);
+            defs[index] = property == null
+                    ? fromEventTile(tile)
+                    : fromPropertyTile(index, tile, property);
+        }
+        return defs;
+    }
+
+    /**
+     * 把地產格轉成顯示快照：街道、鐵路與公用事業各自對應一種 {@link TileType}。
+     *
+     * @param index 棋盤索引
+     * @param tile 規則層的格子（提供顯示名稱）
+     * @param property 該格的地產（提供價格與組別）
+     */
+    private static TileDef fromPropertyTile(int index, Tile tile, Property property) {
+        Objects.requireNonNull(property, "property");
+        TileType type;
+        Color color;
+        if (property instanceof StreetProperty) {
+            type = TileType.PROPERTY;
+            color = streetColor(property.getGroup().getName());
+        } else if (property instanceof RailroadProperty) {
+            type = TileType.RAILROAD;
+            color = RAIL;
+        } else if (property instanceof UtilityProperty) {
+            type = TileType.UTILITY;
+            color = UTIL;
+        } else {
+            throw new IllegalStateException("未支援的地產類型：" + property.getClass().getName());
+        }
+        return new TileDef(index, tile.getName(), type, color, property.getPurchasePrice());
+    }
+
+    /**
+     * 把事件格轉成顯示快照。
+     *
+     * <p>稅款格的 {@code price} 填入應繳金額，讓棋盤上的稅格直接顯示稅額；
+     * 其餘事件格為 0。
+     *
+     * @param tile 規則層的格子
+     */
+    private static TileDef fromEventTile(Tile tile) {
+        Objects.requireNonNull(tile, "tile");
+        int index = tile.getIndex();
+        String name = tile.getName();
+        if (tile instanceof GoTile) {
+            return new TileDef(index, name, TileType.GO, CORNER, 0);
+        }
+        if (tile instanceof ChanceTile) {
+            return new TileDef(index, name, TileType.CHANCE, CHANCE, 0);
+        }
+        if (tile instanceof CommunityChestTile) {
+            return new TileDef(index, name, TileType.COMMUNITY, COMMUNITY, 0);
+        }
+        if (tile instanceof TaxTile tax) {
+            return new TileDef(index, name, TileType.TAX, UTIL, tax.getAmount());
+        }
+        if (tile instanceof JailTile) {
+            return new TileDef(index, name, TileType.JAIL, CORNER, 0);
+        }
+        if (tile instanceof FreeParkingTile) {
+            return new TileDef(index, name, TileType.FREE_PARKING, CORNER, 0);
+        }
+        if (tile instanceof GoToJailTile) {
+            return new TileDef(index, name, TileType.GO_TO_JAIL, CORNER, 0);
+        }
+        throw new IllegalStateException("未支援的格子類型：" + tile.getClass().getName());
+    }
+
+    // ------------------------------------------------------------------
+    // 顏色（純呈現，不屬於規則模型）
+    // ------------------------------------------------------------------
+
+    /** 把十六進位色碼轉成 JavaFX 顏色。 */
     private static Color c(String hex) {
         return Color.web(hex);
     }
@@ -67,54 +200,22 @@ public final class TileDef {
     private static final Color CORNER = c("#3E8E5A");
 
     /**
-     * The 40 tiles of a classic board, in clockwise layout order (counter-clockwise
-     * movement order), localised to a Chinese 大富翁 theme.
+     * 依規則層的組別名稱取得街道色帶顏色。
+     *
+     * @param groupName {@code PropertyGroup} 的名稱，例如 {@code Brown}、{@code Light Blue}
+     * @throws IllegalArgumentException 出現未知組別時，避免棋盤悄悄顯示成同一個顏色
      */
-    public static TileDef[] all() {
-        return new TileDef[] {
-                new TileDef(0, "起点", TileType.GO, CORNER, 0),
-                new TileDef(1, "地中海大道", TileType.PROPERTY, BROWN, 60),
-                new TileDef(2, "机会", TileType.CHANCE, CHANCE, 0),
-                new TileDef(3, "波罗的海大道", TileType.PROPERTY, BROWN, 60),
-                new TileDef(4, "所得税", TileType.TAX, UTIL, 200),
-                new TileDef(5, "国王十字车站", TileType.RAILROAD, RAIL, 200),
-                new TileDef(6, "东方大道", TileType.PROPERTY, LIGHT_BLUE, 100),
-                new TileDef(7, "机会", TileType.CHANCE, CHANCE, 0),
-                new TileDef(8, "佛蒙特大道", TileType.PROPERTY, LIGHT_BLUE, 100),
-                new TileDef(9, "康涅狄格大道", TileType.PROPERTY, LIGHT_BLUE, 120),
-
-                new TileDef(10, "监狱 / 探访", TileType.JAIL, CORNER, 0),
-                new TileDef(11, "圣查尔斯广场", TileType.PROPERTY, PINK, 140),
-                new TileDef(12, "电力公司", TileType.UTILITY, UTIL, 150),
-                new TileDef(13, "州大道", TileType.PROPERTY, PINK, 140),
-                new TileDef(14, "弗吉尼亚大道", TileType.PROPERTY, PINK, 160),
-                new TileDef(15, "利物浦街车站", TileType.RAILROAD, RAIL, 200),
-                new TileDef(16, "圣詹姆斯广场", TileType.PROPERTY, ORANGE, 180),
-                new TileDef(17, "公共基金", TileType.COMMUNITY, COMMUNITY, 0),
-                new TileDef(18, "田纳西大道", TileType.PROPERTY, ORANGE, 180),
-                new TileDef(19, "纽约大道", TileType.PROPERTY, ORANGE, 200),
-
-                new TileDef(20, "免费停车", TileType.FREE_PARKING, CORNER, 0),
-                new TileDef(21, "肯塔基大道", TileType.PROPERTY, RED, 220),
-                new TileDef(22, "机会", TileType.CHANCE, CHANCE, 0),
-                new TileDef(23, "印第安纳大道", TileType.PROPERTY, RED, 220),
-                new TileDef(24, "伊利诺伊大道", TileType.PROPERTY, RED, 240),
-                new TileDef(25, "帕丁顿车站", TileType.RAILROAD, RAIL, 200),
-                new TileDef(26, "大西洋大道", TileType.PROPERTY, YELLOW, 260),
-                new TileDef(27, "文特诺大道", TileType.PROPERTY, YELLOW, 260),
-                new TileDef(28, "自来水公司", TileType.UTILITY, UTIL, 150),
-                new TileDef(29, "马文花园", TileType.PROPERTY, YELLOW, 280),
-
-                new TileDef(30, "进监狱", TileType.GO_TO_JAIL, CORNER, 0),
-                new TileDef(31, "太平洋大道", TileType.PROPERTY, GREEN, 300),
-                new TileDef(32, "北卡罗来纳大道", TileType.PROPERTY, GREEN, 300),
-                new TileDef(33, "公共基金", TileType.COMMUNITY, COMMUNITY, 0),
-                new TileDef(34, "宾夕法尼亚大道", TileType.PROPERTY, GREEN, 320),
-                new TileDef(35, "尤斯顿车站", TileType.RAILROAD, RAIL, 200),
-                new TileDef(36, "机会", TileType.CHANCE, CHANCE, 0),
-                new TileDef(37, "公园广场", TileType.PROPERTY, DARK_BLUE, 350),
-                new TileDef(38, "奢侈品税", TileType.TAX, UTIL, 100),
-                new TileDef(39, "木板路", TileType.PROPERTY, DARK_BLUE, 400),
+    private static Color streetColor(String groupName) {
+        return switch (groupName) {
+            case "Brown" -> BROWN;
+            case "Light Blue" -> LIGHT_BLUE;
+            case "Pink" -> PINK;
+            case "Orange" -> ORANGE;
+            case "Red" -> RED;
+            case "Yellow" -> YELLOW;
+            case "Green" -> GREEN;
+            case "Dark Blue" -> DARK_BLUE;
+            default -> throw new IllegalArgumentException("未知的街道組別：" + groupName);
         };
     }
 }

@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<eclipse-userlibraries>
+  <library name="lib">
+    <archive path="C:/Users/white/Desktop/EE3206-monopoly/winter_village_javafx/lib/jgltf-model-2.0.4.jar" />
+    <archive path="C:/Users/white/Desktop/EE3206-monopoly/winter_village_javafx/lib/jgltf-impl-v1-2.0.4.jar" />
+    <archive path="C:/Users/white/Desktop/EE3206-monopoly/winter_village_javafx/lib/jgltf-impl-v2-2.0.4.jar" />
+    <archive path="C:/Users/white/Desktop/EE3206-monopoly/winter_village_javafx/lib/jackson-databind-2.13.4.2.jar" />
+    <archive path="C:/Users/white/Desktop/EE3206-monopoly/winter_village_javafx/lib/jackson-core-2.13.1.jar" />
+    <archive path="C:/Users/white/Desktop/EE3206-monopoly/winter_village_javafx/lib/jackson-annotations-2.13.4.jar" />
+  </library>
+  <library name="javafx">
+    <archive path="C:/Users/white/Desktop/openjfx-21_windows-x64_bin-sdk/javafx-sdk-21/lib/javafx-swt.jar" />
+    <archive path="C:/Users/white/Desktop/openjfx-21_windows-x64_bin-sdk/javafx-sdk-21/lib/javafx.web.jar" />
+    <archive path="C:/Users/white/Desktop/openjfx-21_windows-x64_bin-sdk/javafx-sdk-21/lib/javafx.base.jar" />
+    <archive path="C:/Users/white/Desktop/openjfx-21_windows-x64_bin-sdk/javafx-sdk-21/lib/javafx.fxml.jar" />
+    <archive path="C:/Users/white/Desktop/openjfx-21_windows-x64_bin-sdk/javafx-sdk-21/lib/javafx.media.jar" />
+    <archive path="C:/Users/white/Desktop/openjfx-21_windows-x64_bin-sdk/javafx-sdk-21/lib/javafx.swing.jar" />
+    <archive path="C:/Users/white/Desktop/openjfx-21_windows-x64_bin-sdk/javafx-sdk-21/lib/javafx.controls.jar" />
+    <archive path="C:/Users/white/Desktop/openjfx-21_windows-x64_bin-sdk/javafx-sdk-21/lib/javafx.graphics.jar" />
+  </library>
+  <library name="lib1">
+    <archive path="C:/javafx-sdk-21/lib/javafx-swt.jar" />
+    <archive path="C:/javafx-sdk-21/lib/javafx.web.jar" />
+    <archive path="C:/javafx-sdk-21/lib/javafx.base.jar" />
+    <archive path="C:/javafx-sdk-21/lib/javafx.fxml.jar" />
+    <archive path="C:/javafx-sdk-21/lib/javafx.media.jar" />
+    <archive path="C:/javafx-sdk-21/lib/javafx.swing.jar" />
+    <archive path="C:/javafx-sdk-21/lib/javafx.controls.jar" />
+    <archive path="C:/javafx-sdk-21/lib/javafx.graphics.jar" />
+  </library>
+</eclipse-userlibraries>
+

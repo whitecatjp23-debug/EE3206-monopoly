@@ -9,8 +9,8 @@ public final class PlayerToken {
     private final int index;
     private final String colorName;
     private final Color color;
-    private final TokenType type;
-    private final Group root;
+    private TokenType type;
+    private Group root;
 
     private int tileIndex;
 
@@ -48,5 +48,11 @@ public final class PlayerToken {
 
     void setTileIndex(int tileIndex) {
         this.tileIndex = tileIndex;
+    }
+
+    /** 由 {@link PlayerTokenLayer#setPlayerTokenType(int, TokenType)} 调用。 */
+    void updateTypeAndRoot(TokenType type, Group root) {
+        this.type = type;
+        this.root = root;
     }
 }
