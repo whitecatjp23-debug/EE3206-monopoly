@@ -30,12 +30,12 @@ import java.util.function.BiConsumer;
 public final class PlayerTokenLayer {
 
     private static final Color[] PLAYER_COLORS = {
-            Color.web("#E0343E"),
-            Color.web("#2E86C1"),
-            Color.web("#2E9E5B"),
-            Color.web("#F4D03F"),
-            Color.web("#8E44AD"),
-            Color.web("#E8871E"),
+            Color.web("#DC2626"), // Alice 红
+            Color.web("#2563EB"), // Bob 蓝
+            Color.web("#D97706"), // Charlie 橙黄
+            Color.web("#16A34A"), // Diana 绿
+            Color.web("#9333EA"), // Evan 紫
+            Color.web("#0891B2")  // Fiona 青
     };
     private static final String[] COLOR_NAMES = {"红", "蓝", "绿", "黄", "紫", "橙"};
 
@@ -57,11 +57,13 @@ public final class PlayerTokenLayer {
     private BiConsumer<Integer, Integer> onMovementFinished;
     private BiConsumer<Integer, Integer> onPlayerMoveStarted;
 
+    private boolean autoMoveEnabled = true;
+    private Timeline currentTimeline;
+
     public PlayerTokenLayer(Group parent, WinterVillageProfile profile) {
         this.profile = profile;
         this.boardScale = profile.boardWidth / MonopolyBoardModel.DESIGN_WIDTH;
-        this.tileTopY = MonopolyBoardModel.tileTopY(
-                profile.boardWidth, profile.boardY) + 0.002;
+        this.tileTopY = MonopolyBoardModel.tileTopY(profile.boardWidth, profile.boardY) + 0.002;
         layer.setId("PlayerTokenLayer");
         parent.getChildren().add(layer);
         loadPlayers();
@@ -74,6 +76,10 @@ public final class PlayerTokenLayer {
     public int getPlayerPosition(int index) { return players.get(index).tileIndex(); }
     public int getTurnIndex() { return nextPlayer; }
     public boolean isAnimating() { return animating; }
+
+    public void setAutoMoveEnabled(boolean enabled) {
+        this.autoMoveEnabled = enabled;
+    }
 
     public void setTokenScale(int index, double scale) {
         Group root = players.get(index).root();
@@ -95,21 +101,48 @@ public final class PlayerTokenLayer {
                 profile.boardZ + designZ * boardScale);
     }
 
-    public void setOnPlayerMoved(BiConsumer<Integer, Integer> listener) {
-        this.onPlayerMoved = listener;
-    }
-    public void setOnMovementFinished(BiConsumer<Integer, Integer> listener) {
-        this.onMovementFinished = listener;
-    }
-    public void setOnPlayerMoveStarted(BiConsumer<Integer, Integer> listener) {
-        this.onPlayerMoveStarted = listener;
-    }
+    public void setOnPlayerMoved(BiConsumer<Integer, Integer> listener) { this.onPlayerMoved = listener; }
+    public void setOnMovementFinished(BiConsumer<Integer, Integer> listener) { this.onMovementFinished = listener; }
+    public void setOnPlayerMoveStarted(BiConsumer<Integer, Integer> listener) { this.onPlayerMoveStarted = listener; }
 
     public void setTurnIndex(int index) {
         if (index >= 0 && index < players.size()) nextPlayer = index;
     }
 
+    /**
+     * 更换某个玩家的棋子外形（HUD 开局选择后调用）。
+     *
+     * <p>会保留当前的可见性、缩放、旋转与所在格；旧节点从场景移除，
+     * 新节点按同样的颜色重新上色并放到同一格。</p>
+     */
+    public void setPlayerTokenType(int index, TokenType type) {
+        if (index < 0 || index >= players.size() || type == null) return;
+        PlayerToken player = players.get(index);
+        if (player.type() == type) return;
+
+        Group oldRoot = player.root();
+        boolean visible = oldRoot.isVisible();
+        double scaleX = oldRoot.getScaleX();
+        double scaleY = oldRoot.getScaleY();
+        double scaleZ = oldRoot.getScaleZ();
+        double rotate = oldRoot.getRotate();
+        int tile = player.tileIndex();
+
+        Group newRoot = buildTokenRoot(index, type, visible);
+        newRoot.setScaleX(scaleX);
+        newRoot.setScaleY(scaleY);
+        newRoot.setScaleZ(scaleZ);
+        newRoot.setRotate(rotate);
+
+        layer.getChildren().remove(oldRoot);
+        layer.getChildren().add(newRoot);
+
+        player.updateTypeAndRoot(type, newRoot);
+        layoutTile(tile, false);
+    }
+
     public boolean movePlayerToTile(int index, int tile) {
+        if (!autoMoveEnabled) return false;
         if (index < 0 || index >= players.size() || tile < 0 || tile >= BoardGeometry.TILES) {
             return false;
         }
@@ -128,8 +161,8 @@ public final class PlayerTokenLayer {
         return true;
     }
 
-    /** Move the next player in turn order; ignored while animating. */
     public boolean moveNextPlayer(int steps) {
+        if (!autoMoveEnabled) return false;
         if (animating) return false;
         int index = nextPlayer;
         if (!movePlayerSteps(index, steps)) return false;
@@ -137,17 +170,35 @@ public final class PlayerTokenLayer {
         return true;
     }
 
-    /**
-     * Move the current player WITHOUT advancing to the next player.
-     * Used for doubles: the same player rolls again after moving.
-     */
     public boolean moveCurrentPlayer(int steps) {
+        if (!autoMoveEnabled) return false;
         if (animating) return false;
         return movePlayerSteps(nextPlayer, steps);
     }
 
+    public void stopAnimation() {
+        if (currentTimeline != null) {
+            currentTimeline.stop();
+            currentTimeline = null;
+        }
+        animating = false;
+    }
+
+    public boolean forceMovePlayerSteps(int index, int steps) {
+        stopAnimation();
+        boolean old = autoMoveEnabled;
+        autoMoveEnabled = true;
+        boolean res = movePlayerSteps(index, steps);
+        autoMoveEnabled = old;
+        return res;
+    }
+
     public boolean movePlayerSteps(int index, int steps) {
+        if (!autoMoveEnabled) return false;
         if (animating || steps == 0 || index < 0 || index >= players.size()) return false;
+
+        if (currentTimeline != null) currentTimeline.stop();
+
         PlayerToken player = players.get(index);
         Group root = player.root();
         int sourceTile = player.tileIndex();
@@ -155,9 +206,9 @@ public final class PlayerTokenLayer {
         int count = Math.abs(steps);
         int targetTile = BoardGeometry.norm(sourceTile + direction * count);
 
-        Timeline timeline = new Timeline();
+        currentTimeline = new Timeline();
         double yaw = root.getRotate();
-        timeline.getKeyFrames().add(new KeyFrame(Duration.ZERO,
+        currentTimeline.getKeyFrames().add(new KeyFrame(Duration.ZERO,
                 new KeyValue(root.translateXProperty(), root.getTranslateX()),
                 new KeyValue(root.translateYProperty(), tileTopY),
                 new KeyValue(root.translateZProperty(), root.getTranslateZ()),
@@ -174,11 +225,10 @@ public final class PlayerTokenLayer {
                 position = tileCenter(tile);
             }
             double targetYaw = nearestAngle(yaw, yawFor(tile));
-            timeline.getKeyFrames().add(new KeyFrame(
+            currentTimeline.getKeyFrames().add(new KeyFrame(
                     Duration.millis(end - STEP_MS / 2.0),
-                    new KeyValue(root.translateYProperty(),
-                            tileTopY + HOP_HEIGHT, Interpolator.EASE_OUT)));
-            timeline.getKeyFrames().add(new KeyFrame(
+                    new KeyValue(root.translateYProperty(), tileTopY + HOP_HEIGHT, Interpolator.EASE_OUT)));
+            currentTimeline.getKeyFrames().add(new KeyFrame(
                     Duration.millis(end),
                     new KeyValue(root.translateXProperty(), position[0], Interpolator.EASE_BOTH),
                     new KeyValue(root.translateZProperty(), position[1], Interpolator.EASE_BOTH),
@@ -189,7 +239,7 @@ public final class PlayerTokenLayer {
 
         if (onPlayerMoveStarted != null) onPlayerMoveStarted.accept(index, targetTile);
         animating = true;
-        timeline.setOnFinished(event -> {
+        currentTimeline.setOnFinished(event -> {
             player.setTileIndex(targetTile);
             layoutTile(sourceTile, true);
             layoutTile(targetTile, true);
@@ -201,16 +251,24 @@ public final class PlayerTokenLayer {
             });
             settle.play();
         });
-        timeline.play();
+        currentTimeline.play();
         return true;
     }
 
     public void teleportPlayer(int index, int tile) {
+        stopAnimation();
+
         PlayerToken player = players.get(index);
         int previous = player.tileIndex();
         player.setTileIndex(BoardGeometry.norm(tile));
         layoutTile(previous, false);
         layoutTile(player.tileIndex(), false);
+    }
+
+    public void setTokenVisible(int index, boolean visible) {
+        if (index >= 0 && index < players.size()) {
+            players.get(index).root().setVisible(visible);
+        }
     }
 
     public void resetAll(boolean animate) {
@@ -230,38 +288,34 @@ public final class PlayerTokenLayer {
         settle.play();
     }
 
-    // ------------------------------------------------------------------
-    // Placement / colour
-    // ------------------------------------------------------------------
-
     private void loadPlayers() {
-        Path root = resolveTokenRoot();
         TokenType[] types = TokenType.values();
         for (int index = 0; index < types.length; index++) {
             TokenType type = types[index];
-            Path path = root.resolve(type.fileName());
-            try {
-                Group model = ModelAssetLoader.load(path);
-                Color color = PLAYER_COLORS[index];
-                int bodyMeshes = recolorBody(model, color);
+            Group tokenRoot = buildTokenRoot(index, type, true);
+            layer.getChildren().add(tokenRoot);
+            PlayerToken token = new PlayerToken(
+                    index, COLOR_NAMES[index], PLAYER_COLORS[index], type, tokenRoot);
+            token.setTileIndex(0);
+            players.add(token);
+        }
+    }
 
-                Group tokenRoot = new Group(model);
-                tokenRoot.setId("PlayerToken_" + index + "_" + type.id());
-                tokenRoot.setRotationAxis(Rotate.Y_AXIS);
-                tokenRoot.setTranslateY(tileTopY);
-                layer.getChildren().add(tokenRoot);
-
-                PlayerToken token = new PlayerToken(
-                        index, COLOR_NAMES[index], color, type, tokenRoot);
-                token.setTileIndex(0);
-                players.add(token);
-
-                System.out.printf(Locale.ROOT,
-                        "[tokens] loaded %-9s (%s) bodyMeshViews=%d -> %s%n",
-                        type.id(), COLOR_NAMES[index], bodyMeshes, path.getFileName());
-            } catch (IOException ex) {
-                throw new IllegalStateException("Failed to load player token: " + path, ex);
-            }
+    /** 加载某种棋子模型、按玩家颜色重新上色，并包装成可放置的 root。 */
+    private Group buildTokenRoot(int index, TokenType type, boolean visible) {
+        Path root = resolveTokenRoot();
+        Path path = root.resolve(type.fileName());
+        try {
+            Group model = ModelAssetLoader.load(path);
+            recolorBody(model, PLAYER_COLORS[index]);
+            Group tokenRoot = new Group(model);
+            tokenRoot.setId("PlayerToken_" + index + "_" + type.id());
+            tokenRoot.setRotationAxis(Rotate.Y_AXIS);
+            tokenRoot.setTranslateY(tileTopY);
+            tokenRoot.setVisible(visible);
+            return tokenRoot;
+        } catch (IOException ex) {
+            throw new IllegalStateException("Failed to load player token: " + path, ex);
         }
     }
 
@@ -304,8 +358,7 @@ public final class PlayerTokenLayer {
         }
     }
 
-    private void place(PlayerToken player, int tile,
-                       double shortOffset, double longOffset, boolean animate) {
+    private void place(PlayerToken player, int tile, double shortOffset, double longOffset, boolean animate) {
         double[] position = tilePosition(tile, shortOffset, longOffset);
         double yaw = yawFor(tile);
         Group root = player.root();
@@ -348,8 +401,7 @@ public final class PlayerTokenLayer {
     private double[] tilePosition(int tile, double shortOffset, double longOffset) {
         double[] center = tileCenter(tile);
         BoardGeometry.Side side = BoardGeometry.side(tile);
-        boolean vertical = side == BoardGeometry.Side.LEFT
-                || side == BoardGeometry.Side.RIGHT;
+        boolean vertical = side == BoardGeometry.Side.LEFT || side == BoardGeometry.Side.RIGHT;
         double shortX = vertical ? 0 : 1;
         double shortZ = vertical ? 1 : 0;
         double longX = vertical ? 1 : 0;
@@ -378,9 +430,7 @@ public final class PlayerTokenLayer {
             case LEFT: return -90;
             default:
                 double[] center = tileCenter(tile);
-                return Math.toDegrees(Math.atan2(
-                        center[0] - profile.boardX,
-                        center[1] - profile.boardZ));
+                return Math.toDegrees(Math.atan2(center[0] - profile.boardX, center[1] - profile.boardZ));
         }
     }
 
@@ -389,17 +439,9 @@ public final class PlayerTokenLayer {
             case 1 -> new double[][]{{0, 0}};
             case 2 -> new double[][]{{0, -0.22}, {0, 0.22}};
             case 3 -> new double[][]{{0, -0.38}, {0, 0}, {0, 0.38}};
-            case 4 -> new double[][]{
-                    {-SHORT_SPACING, -0.20}, {SHORT_SPACING, -0.20},
-                    {-SHORT_SPACING, 0.20}, {SHORT_SPACING, 0.20}};
-            case 5 -> new double[][]{
-                    {-SHORT_SPACING, -LONG_SPACING}, {SHORT_SPACING, -LONG_SPACING},
-                    {-SHORT_SPACING, 0}, {SHORT_SPACING, 0},
-                    {-SHORT_SPACING, LONG_SPACING}};
-            default -> new double[][]{
-                    {-SHORT_SPACING, -LONG_SPACING}, {SHORT_SPACING, -LONG_SPACING},
-                    {-SHORT_SPACING, 0}, {SHORT_SPACING, 0},
-                    {-SHORT_SPACING, LONG_SPACING}, {SHORT_SPACING, LONG_SPACING}};
+            case 4 -> new double[][]{{-SHORT_SPACING, -0.20}, {SHORT_SPACING, -0.20}, {-SHORT_SPACING, 0.20}, {SHORT_SPACING, 0.20}};
+            case 5 -> new double[][]{{-SHORT_SPACING, -LONG_SPACING}, {SHORT_SPACING, -LONG_SPACING}, {-SHORT_SPACING, 0}, {SHORT_SPACING, 0}, {-SHORT_SPACING, LONG_SPACING}};
+            default -> new double[][]{{-SHORT_SPACING, -LONG_SPACING}, {SHORT_SPACING, -LONG_SPACING}, {-SHORT_SPACING, 0}, {SHORT_SPACING, 0}, {-SHORT_SPACING, LONG_SPACING}, {SHORT_SPACING, LONG_SPACING}};
         };
     }
 
@@ -412,9 +454,7 @@ public final class PlayerTokenLayer {
 
     private static Path resolveTokenRoot() {
         String configured = System.getProperty("winter.village.tokens.root");
-        if (configured != null && !configured.isBlank()) {
-            return Path.of(configured).toAbsolutePath().normalize();
-        }
+        if (configured != null && !configured.isBlank()) return Path.of(configured).toAbsolutePath().normalize();
         String monopolyRoot = System.getProperty("monopoly.assets.root");
         if (monopolyRoot != null && !monopolyRoot.isBlank()) {
             Path pieces = Path.of(monopolyRoot, "pieces");

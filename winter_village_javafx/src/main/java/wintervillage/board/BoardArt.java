@@ -22,6 +22,8 @@ import javafx.scene.text.FontWeight;
 import javafx.scene.text.Text;
 import javafx.scene.text.TextAlignment;
 
+import java.util.Locale;
+
 
 /**
  * Canvas-painted textures used by the 3D board: tile faces, the MONOPOLY mat,
@@ -172,7 +174,7 @@ public final class BoardArt {
                 g.setFont(Font.font("System", FontWeight.BOLD, 9 * PX));
                 g.setTextAlign(TextAlignment.CENTER);
                 g.setTextBaseline(VPos.CENTER);
-                g.fillText(def.index() == 12 ? "电" : "水", cx, cy);
+                g.fillText(utilityGlyph(def), cx, cy);
                 break;
             case GO:
                 drawGo(g, cx, cy);
@@ -189,6 +191,23 @@ public final class BoardArt {
             default:
                 break;
         }
+    }
+
+    /**
+     * 依公用事業格的名稱決定格面上的圖示字。
+     *
+     * <p>電力事業畫「電」、水利事業畫「水」；名稱同時含有兩者時（例如 {@code Alpine Power}）
+     * 以發電為主，只畫「電」。若兩者都沒有，退回畫「水」，避免格面空白。
+     *
+     * @param def 公用事業格的顯示快照
+     * @return 單一字的圖示
+     */
+    private static String utilityGlyph(TileDef def) {
+        String lower = def.name().toLowerCase(Locale.ROOT);
+        if (lower.contains("power") || lower.contains("電")) {
+            return "電";
+        }
+        return "水";
     }
 
     private static void drawTileLabel(GraphicsContext g, TileDef def, BoardGeometry.Side side,
