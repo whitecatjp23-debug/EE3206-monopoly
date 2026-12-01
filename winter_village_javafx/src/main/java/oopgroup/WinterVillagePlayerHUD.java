@@ -379,7 +379,7 @@ public class WinterVillagePlayerHUD extends Application {
     private int lastDiceSum = 7;
     private int turnNumber = 1;
     private boolean isDoubleRoll = false;
-
+    private int consecutiveDoubles = 0;
     private VBox centerBoardArea;
     private Node board3DView;
 
@@ -1159,7 +1159,6 @@ public class WinterVillagePlayerHUD extends Application {
             p.releaseFromJail();
             moveForward(p, d1 + d2);
             showCinematicAlert("🔓 DOUBLE ROLLED!", p.getName() + " rolled doubles and gets out of jail!", "#16A34A");
-            isDoubleRoll = false;
             refreshPlayerPortfolios();
             updateTopTurnBanner();
             triggerLandingEvent(p);
@@ -1194,11 +1193,28 @@ public class WinterVillagePlayerHUD extends Application {
     }
 
     private void handleNormalRoll(Player p, int d1, int d2) {
-        moveForward(p, lastDiceSum);
-
         if (d1 == d2) {
+            consecutiveDoubles++;
+            if (consecutiveDoubles >= 3) {
+                // Third consecutive doubles → go to jail, no extra turn
+                isDoubleRoll = false;
+                consecutiveDoubles = 0;
+                p.sendToJail();
+                if (bridge != null) {
+                    bridge.onPlayerTeleported(p, p.getPosition(), Board.JAIL_INDEX);
+                }
+                showCinematicAlert("🚔 THREE DOUBLES!", p.getName() + " rolled 3 doubles in a row and goes to Jail!", "#DC2626");
+                refreshPlayerPortfolios();
+                updateTopTurnBanner();
+                enableRollIfDouble(p);   // will end the turn because isDoubleRoll is false
+                return;
+            }
             showCinematicAlert("✨ DOUBLES ROLLED!", p.getName() + " gets another turn after this.", "#2563EB");
+        } else {
+            consecutiveDoubles = 0;
         }
+    
+        moveForward(p, lastDiceSum);
         refreshPlayerPortfolios();
         updateTopTurnBanner();
         triggerLandingEvent(p);
@@ -1428,6 +1444,7 @@ public class WinterVillagePlayerHUD extends Application {
         turnNumber = MonopolyGame.bumpTurn(turnNumber);
 
         isDoubleRoll = false;
+        consecutiveDoubles = 0;
 
         if (bridge != null) bridge.onTurnEnded(getCurrentPlayer());
         refreshPlayerPortfolios();
