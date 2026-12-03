@@ -19,9 +19,13 @@ public interface Buyable {
     int getPrice();
 
     /**
-     * 依骰子總點數計算租金。
+     * 依骰子點數計算應付租金。
+     *
+     * <p>無人持有或已抵押時回傳 0；鐵路與公用事業的租金會依持有人擁有的數量變動，
+     * 街道的租金則依房屋／酒店等級與是否集滿整組計算。
      *
      * @param diceTotal 兩顆骰子的點數和
+     * @return 應付租金
      */
     int calculateRent(int diceTotal);
 

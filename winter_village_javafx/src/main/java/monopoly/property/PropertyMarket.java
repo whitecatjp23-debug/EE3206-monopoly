@@ -14,8 +14,7 @@ import java.util.Objects;
  * 因此 UI 只要呼叫這幾個方法，就不會出現「先扣錢才發現不能買」之類的不一致。
  *
  * <p>金錢沿用 {@link Player#decMoney(int)} / {@link Player#gainMoney(int)} 的整數餘額；
- * 若之後要改用實體鈔票，只要把 {@code Player} 的實作接到
- * {@code monopoly.economy.CashTransaction} 即可，這個服務不需要改。
+ * 付款、退款與租金都由這個服務統一處理。
  *
  * <p>租金規則（依官方）：
  * <ul>

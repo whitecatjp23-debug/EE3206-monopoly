@@ -28,14 +28,6 @@ public interface Property extends Buyable {
   /** 回傳此地產所屬的組別；鐵路與公用事業各有獨立組別。 */
   PropertyGroup getGroup();
 
-  /** 回傳目前持有人；無人持有時回傳 null。 */
-  Player getOwner();
-
-  /** 是否已被某位玩家持有。 */
-  default boolean isOwned() {
-    return getOwner() != null;
-  }
-
   /**
    * 是否由指定玩家持有。
    *
@@ -62,17 +54,6 @@ public interface Property extends Buyable {
   default int getMortgageInterest() {
     return getUnmortgageCost() - getMortgageValue();
   }
-
-  /**
-   * 依骰子點數計算應付租金。
-   *
-   * <p>無人持有或已抵押時回傳 0；鐵路與公用事業的租金會依持有人擁有的數量變動，
-   * 街道的租金則依房屋／酒店等級與是否集滿整組計算。
-   *
-   * @param diceTotal 兩顆骰子的點數和
-   * @return 應付租金
-   */
-  int calculateRent(int diceTotal);
 
   /**
    * 回傳租金表，供地契（title deed）等 UI 直接列出各級租金。
